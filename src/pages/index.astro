@@ -1,11 +1,271 @@
 ---
-import Welcome from '../components/Welcome.astro';
 import Layout from '../layouts/Layout.astro';
-
-// Welcome to Astro! Wondering what to do next? Check out the Astro documentation at https://docs.astro.build
-// Don't want to use any of this? Delete everything in this file, the `assets`, `components`, and `layouts` directories, and start fresh.
+import '../styles/global.css';
 ---
 
 <Layout>
-	<Welcome />
+	<section class="login-screen" data-login-screen aria-labelledby="login-title">
+		<div class="login-card">
+			<a class="brand login-brand" href="/" aria-label="Alimenta">
+				<span class="brand-mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16 26V13m0 7c-5.3 0-8-3.1-8-8 5.2 0 8 2.7 8 8Zm0-4c0-5.2 3.1-8 8-8 0 5.2-2.7 8-8 8Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path><path d="M11 26h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path></svg></span>
+				<span class="brand-copy"><strong>alimenta</strong><small>Banco de alimentos</small></span>
+			</a>
+			<div class="login-eyebrow"><span class="eyebrow-line"></span> SISTEMA DE TRAZABILIDAD</div>
+			<h1 id="login-title">Qué bueno tenerte<br />de vuelta.</h1>
+			<p class="login-intro">Inicia sesión con tu cuenta asignada para continuar.</p>
+			<form class="login-form" data-login-form novalidate>
+				<label class="form-field">Usuario<input name="username" type="text" minlength="3" maxlength="32" autocomplete="username" placeholder="Tu usuario" required /></label>
+				<label class="form-field">Contraseña<input name="password" type="password" maxlength="128" autocomplete="current-password" placeholder="Tu contraseña" required /></label>
+				<button class="button button-primary login-submit" type="submit">Iniciar sesión <span>→</span></button>
+			</form>
+			<div class="login-role-note"><strong>Acceso según tu perfil</strong><span>Administrador: catálogos y usuarios</span><span>Almacenista: inventario y salidas</span><span>Representante: solicitudes de su organización</span></div>
+			<p class="login-help">¿Necesitas una cuenta? Solicítala al administrador del sistema.</p>
+		</div>
+	</section>
+
+	<div class="app-shell min-h-screen" data-app-shell hidden>
+		<aside class="sidebar">
+			<a class="brand" href="/" aria-label="Alimenta, inicio">
+				<span class="brand-mark">
+					<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+						<path d="M16 26V13m0 7c-5.3 0-8-3.1-8-8 5.2 0 8 2.7 8 8Zm0-4c0-5.2 3.1-8 8-8 0 5.2-2.7 8-8 8Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+						<path d="M11 26h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>
+					</svg>
+				</span>
+				<span class="brand-copy"><strong>alimenta</strong><small>Banco de alimentos</small></span>
+			</a>
+
+			<div class="sidebar-label">ESPACIO DE TRABAJO</div>
+			<nav class="main-nav" aria-label="Navegación principal">
+				<a class="nav-link is-active" href="#resumen" data-nav="resumen">
+					<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"></rect><rect x="13.5" y="3.5" width="7" height="5" rx="1.5" stroke="currentColor" stroke-width="1.7"></rect><rect x="13.5" y="11.5" width="7" height="9" rx="1.5" stroke="currentColor" stroke-width="1.7"></rect><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"></rect></svg>
+					Resumen
+				</a>
+				<a class="nav-link" href="#inventario" data-nav="inventario" data-role-groups="admin,warehouse" hidden>
+					<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path><path d="m4 12 8 4 8-4M4 17l8 4 8-4M4 7v10m16-10v10" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg>
+					Inventario
+					<span class="nav-count" id="nav-lot-count">—</span>
+				</a>
+				<a class="nav-link" href="#solicitudes" data-nav="solicitudes">
+					<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2V5.75a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path><path d="M14 4v4h4M8.5 12h7M8.5 15.5h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg>
+					Solicitudes
+				</a>
+				<a class="nav-link" href="#trazabilidad" data-nav="trazabilidad" data-role-groups="admin,warehouse" hidden>
+					<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="2.4" stroke="currentColor" stroke-width="1.7"></circle><circle cx="18" cy="18" r="2.4" stroke="currentColor" stroke-width="1.7"></circle><path d="M8.5 6H14a4 4 0 0 1 4 4v5.5M15.5 18H10a4 4 0 0 1-4-4V8.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg>
+					Trazabilidad
+				</a>
+			</nav>
+
+			<div class="sidebar-bottom">
+				<div class="impact-card">
+					<div class="impact-icon">
+						<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 21s-7.5-4.4-7.5-11a4.2 4.2 0 0 1 7.5-2.6A4.2 4.2 0 0 1 19.5 10c0 6.6-7.5 11-7.5 11Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg>
+					</div>
+					<strong>Alimento que llega,<br />esperanza que crece.</strong>
+					<span>Tu trabajo transforma cada donación en comunidad.</span>
+					<div class="impact-leaves" aria-hidden="true">✳</div>
+				</div>
+				<div class="sidebar-foot"><span class="online-dot"></span> Sistema operativo <span>v1.0</span></div>
+			</div>
+		</aside>
+
+		<main class="main-panel" id="resumen">
+			<header class="topbar">
+				<div class="mobile-brand">
+					<span class="brand-mark">
+						<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16 26V13m0 7c-5.3 0-8-3.1-8-8 5.2 0 8 2.7 8 8Zm0-4c0-5.2 3.1-8 8-8 0 5.2-2.7 8-8 8Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path><path d="M11 26h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path></svg>
+					</span>
+					<strong>alimenta</strong>
+				</div>
+				<div class="topbar-context"><span class="breadcrumb-muted">Banco de alimentos</span><span class="breadcrumb-separator">/</span><span>Panel de control</span></div>
+				<div class="topbar-actions">
+					<div class="demo-pill"><span class="demo-dot"></span> SESIÓN ACTIVA</div>
+					<div class="role-control">
+						<div class="role-avatar" id="role-avatar">A</div>
+						<div class="role-copy"><span id="user-name">Usuario</span><strong id="role-name">Rol</strong></div>
+						<button class="user-admin-action" type="button" data-open-users hidden>Usuarios</button>
+						<button class="role-switch" type="button" data-logout aria-label="Cerrar sesión" title="Cerrar sesión">
+							<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+						</button>
+					</div>
+				</div>
+			</header>
+
+			<div class="content-wrap">
+				<div class="demo-notice" role="note">
+					<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"></circle><path d="M12 11v5m0-8h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+					<span id="role-description">Tus permisos dependen del rol asignado a tu cuenta.</span>
+				</div>
+
+				<section class="welcome-row">
+					<div>
+						<div class="eyebrow"><span class="eyebrow-line"></span> MIÉRCOLES, <span data-today>3 DIC 2026</span></div>
+						<h1>Buenos días, <span id="greeting-name">equipo</span> <span class="wave">✳</span></h1>
+						<p class="welcome-subtitle">Cada alimento cuenta. Aquí tienes el pulso de tu operación.</p>
+					</div>
+					<div class="welcome-actions">
+						<button class="button button-quiet" type="button" data-refresh>
+							<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4m-4 5a8 8 0 0 0 14.9 3M20 20v-4h-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+							Actualizar
+						</button>
+						<button class="button button-primary" type="button" data-primary-action>
+							<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+							<span id="primary-action-label">Registrar entrada</span>
+						</button>
+					</div>
+				</section>
+
+				<section class="stats-grid" aria-label="Indicadores">
+					<article class="stat-card" data-role-groups="admin,warehouse" hidden>
+						<div class="stat-top"><span class="stat-label">Alimento disponible</span><span class="stat-icon icon-mint"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path><path d="m4 12 8 4 8-4M4 17l8 4 8-4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg></span></div>
+						<div class="stat-value"><span id="stat-units">—</span><small>unidades</small></div>
+						<div class="stat-foot"><span class="stat-dot green"></span><span>En inventario activo</span></div>
+					</article>
+					<article class="stat-card" data-role-groups="admin,warehouse" hidden>
+						<div class="stat-top"><span class="stat-label">Lotes disponibles</span><span class="stat-icon icon-lime"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5-8 4.5-8-4.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path><path d="M4 7.5V17l8 4 8-4V7.5M12 12v9" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg></span></div>
+						<div class="stat-value"><span id="stat-lots">—</span><small>lotes</small></div>
+						<div class="stat-foot"><span class="stat-dot green"></span><span>Con existencias</span></div>
+					</article>
+					<article class="stat-card">
+						<div class="stat-top"><span class="stat-label">Solicitudes pendientes</span><span class="stat-icon icon-peach"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2V5.75a2 2 0 0 1 2-2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path><path d="M14 4v4h4M8.5 12h7M8.5 15.5h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg></span></div>
+						<div class="stat-value"><span id="stat-pending">—</span><small>por surtir</small></div>
+						<div class="stat-foot"><span class="stat-dot amber"></span><span>Esperando atención</span></div>
+					</article>
+					<article class="stat-card" data-role-groups="admin,warehouse" hidden>
+						<div class="stat-top"><span class="stat-label">Por vencer pronto</span><span class="stat-icon icon-lilac"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"></circle><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg></span></div>
+						<div class="stat-value"><span id="stat-expiring">—</span><small>lotes · 7 días</small></div>
+						<div class="stat-foot"><span class="stat-dot violet"></span><span>Revisa fechas de caducidad</span></div>
+					</article>
+				</section>
+
+				<section class="dashboard-grid">
+					<article class="panel inventory-panel" id="inventario" data-role-groups="admin,warehouse" hidden>
+						<div class="panel-heading">
+							<div><div class="section-kicker">CONTROL DE EXISTENCIAS</div><h2>Inventario por lote</h2><p>Alimentos organizados por su próxima fecha de caducidad.</p></div>
+							<button class="text-action" type="button" data-scroll="inventario">Ver inventario <span>→</span></button>
+						</div>
+						<div class="table-wrap">
+							<table>
+								<thead><tr><th>ALIMENTO / LOTE</th><th>DONANTE</th><th>EXISTENCIA</th><th>CADUCIDAD</th><th>ESTADO</th></tr></thead>
+								<tbody id="lots-body"><tr><td colspan="5"><div class="table-loading"><span class="spinner"></span> Cargando inventario…</div></td></tr></tbody>
+							</table>
+						</div>
+						<div class="panel-foot"><span class="online-dot"></span> Priorizamos siempre el lote que vence primero.</div>
+					</article>
+
+					<article class="panel stock-panel" data-role-groups="admin,warehouse" hidden>
+						<div class="panel-heading compact-heading"><div><div class="section-kicker">RESUMEN DE ALMACÉN</div><h2>Por alimento</h2></div><span class="round-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m4 4V7m4 8V9m4 6v-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg></span></div>
+						<div class="food-stock-list" id="food-stock"><div class="empty-inline">Cargando alimentos…</div></div>
+						<div class="stock-legend"><span><i class="legend-dot legend-green"></i> Unidades disponibles</span><span id="food-stock-total">— en total</span></div>
+					</article>
+				</section>
+
+				<section class="lower-grid">
+					<article class="panel requests-panel" id="solicitudes">
+						<div class="panel-heading">
+							<div><div class="section-kicker">ATENCIÓN A ORGANIZACIONES</div><h2>Solicitudes recientes</h2><p>Da seguimiento a cada pedido de alimentos.</p></div>
+							<button class="text-action" type="button" data-scroll="solicitudes">Ver solicitudes <span>→</span></button>
+						</div>
+						<div class="table-wrap">
+							<table>
+								<thead><tr><th>FOLIO</th><th>ORGANIZACIÓN</th><th>FECHA</th><th>ARTÍCULOS</th><th>ESTADO</th><th></th></tr></thead>
+								<tbody id="requests-body"><tr><td colspan="6"><div class="table-loading"><span class="spinner"></span> Cargando solicitudes…</div></td></tr></tbody>
+							</table>
+						</div>
+					</article>
+
+					<article class="panel activity-panel" id="trazabilidad">
+						<div class="panel-heading compact-heading">
+							<div><div class="section-kicker">HISTORIAL DE SALIDAS</div><h2>Últimos movimientos</h2></div>
+							<span class="round-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.5M4 4v4.5h4.5M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
+						</div>
+						<div class="activity-list" id="activity-list"><div class="empty-inline">Cargando movimientos…</div></div>
+						<button class="activity-footer" type="button" data-scroll="trazabilidad">Consultar trazabilidad completa <span>→</span></button>
+					</article>
+				</section>
+				<footer class="page-footer"><span>Hecho con cuidado, para que nada se desperdicie.</span><span>Alimenta <i>·</i> Sistema de trazabilidad</span></footer>
+			</div>
+		</main>
+	</div>
+
+	<dialog class="app-dialog" data-lot-dialog>
+		<form class="dialog-form" data-lot-form novalidate>
+			<div class="dialog-header"><div><span class="dialog-kicker">NUEVA DONACIÓN</span><h2>Registrar entrada</h2><p>Agrega un lote para actualizar el inventario.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="form-grid">
+				<label class="form-field full-field">Donante<select name="donor_id" required data-donor-options></select></label>
+				<label class="form-field">Alimento<select name="food_id" required data-food-options></select></label>
+				<label class="form-field">Cantidad recibida<input name="quantity" type="number" min="1" max="9999" step="1" placeholder="Máximo 9,999" required /></label>
+				<label class="form-field">Fecha de recepción<input name="received" type="date" required data-today-value /></label>
+				<label class="form-field">Fecha de caducidad<input name="expiration" type="date" required /></label>
+			</div>
+			<div class="dialog-note"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"></circle><path d="M12 11v5m0-8h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>El sistema asignará un número de lote automáticamente.</div>
+			<div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog>Cancelar</button><button class="button button-primary" type="submit">Guardar lote <span>→</span></button></div>
+		</form>
+	</dialog>
+
+	<dialog class="app-dialog" data-request-dialog>
+		<form class="dialog-form" data-request-form novalidate>
+			<div class="dialog-header"><div><span class="dialog-kicker">APOYO A LA COMUNIDAD</span><h2>Nueva solicitud</h2><p>Indica la organización y los alimentos que necesita.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="form-grid">
+				<label class="form-field full-field">Organización<select name="organization_id" required data-organization-options></select></label>
+				<div class="request-lines full-field" data-request-lines></div>
+				<button class="add-line" type="button" data-add-line>＋ Añadir otro alimento</button>
+			</div>
+			<div class="dialog-note"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"></circle><path d="M12 11v5m0-8h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>El folio se generará al guardar la solicitud.</div>
+			<div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog>Cancelar</button><button class="button button-primary" type="submit">Enviar solicitud <span>→</span></button></div>
+		</form>
+	</dialog>
+
+	<dialog class="app-dialog" data-catalog-dialog>
+		<form class="dialog-form" data-catalog-form novalidate>
+			<div class="dialog-header"><div><span class="dialog-kicker">ADMINISTRACIÓN</span><h2>Agregar al catálogo</h2><p>Los nuevos registros estarán disponibles en la operación.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="form-grid">
+				<label class="form-field full-field">Tipo de registro<select name="resource" data-catalog-resource><option value="foods">Alimento</option><option value="donors">Donante</option><option value="organizations">Organización</option></select></label>
+				<label class="form-field full-field">Nombre<input name="name" type="text" maxlength="120" placeholder="Nombre del registro" required /></label>
+				<label class="form-field catalog-extra" data-catalog-extra="unit">Unidad de inventario<input name="unit" type="text" maxlength="15" placeholder="kg, pieza, caja…" /></label>
+				<label class="form-field catalog-extra" data-catalog-extra="email" hidden>Correo del donante<input name="email" type="email" maxlength="150" placeholder="donante@ejemplo.org" /></label>
+				<label class="form-field catalog-extra" data-catalog-extra="zone" hidden>Zona de atención<input name="zone" type="text" maxlength="80" placeholder="Zona centro" /></label>
+			</div>
+			<div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog>Cancelar</button><button class="button button-primary" type="submit">Guardar registro <span>→</span></button></div>
+		</form>
+	</dialog>
+
+	<dialog class="app-dialog" data-users-dialog>
+		<div class="dialog-form">
+			<div class="dialog-header"><div><span class="dialog-kicker">ADMINISTRACIÓN DE ACCESOS</span><h2>Usuarios y roles</h2><p>Crea cuentas con permisos asignados por el servidor.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<form class="user-create-form" data-user-form novalidate>
+				<label class="form-field">Nombre completo<input name="name" type="text" maxlength="100" placeholder="Nombre de la persona" required /></label>
+				<label class="form-field">Nombre de usuario<input name="username" type="text" minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" autocomplete="off" placeholder="usuario.ejemplo" required /></label>
+				<label class="form-field">Contraseña inicial<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="Mínimo 12 caracteres" required /></label>
+				<label class="form-field">Rol<select name="role" required data-user-role><option value="warehouse">Almacenista</option><option value="representative">Representante</option><option value="admin">Administrador</option></select></label>
+				<label class="form-field" data-user-organization-field hidden>Organización<select name="organization_id" data-user-organization></select></label>
+				<button class="button button-primary" type="submit">Crear cuenta <span>→</span></button>
+			</form>
+			<div class="user-list-heading"><strong>Cuentas registradas</strong><span>El rol no se puede elegir desde el navegador.</span></div>
+			<div class="users-table-wrap"><table class="users-table"><thead><tr><th>USUARIO</th><th>NOMBRE</th><th>ROL</th><th>ORGANIZACIÓN</th></tr></thead><tbody data-users-body><tr><td colspan="4">Cargando usuarios…</td></tr></tbody></table></div>
+		</div>
+	</dialog>
+
+	<dialog class="app-dialog trace-dialog" data-trace-dialog>
+		<div class="dialog-form">
+			<div class="dialog-header"><div><span class="dialog-kicker">ORIGEN DEL ALIMENTO</span><h2>Trazabilidad</h2><p>Del lote donado hasta la organización beneficiaria.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div data-trace-content></div>
+			<div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog>Cerrar</button></div>
+		</div>
+	</dialog>
+
+	<dialog class="error-dialog" data-error-dialog aria-labelledby="error-dialog-title" aria-describedby="error-dialog-message">
+		<div class="error-dialog-content">
+			<div class="error-mark" aria-hidden="true">!</div>
+			<div class="error-dialog-copy">
+				<span class="dialog-kicker">ATENCIÓN</span>
+				<h2 id="error-dialog-title" data-error-title>Error</h2>
+				<p id="error-dialog-message" data-error-message role="alert" aria-live="assertive"></p>
+			</div>
+			<button class="button button-primary error-dismiss" type="button" data-error-dismiss>Entendido</button>
+		</div>
+	</dialog>
+
+	<div class="toast-region" aria-live="polite" aria-atomic="true" data-toast-region></div>
+	<script src="../scripts/dashboard.js"></script>
 </Layout>
