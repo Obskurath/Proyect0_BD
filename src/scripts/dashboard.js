@@ -11,11 +11,19 @@ let catalogs = { foods: [], donors: [], organizations: [] };
 let foodLineCount = 0;
 let fullLots = [];
 let fullLotFilter = 'all';
+let availableStockByFood = new Map();
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const dateFormatter = new Intl.DateTimeFormat('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
 const numberFormatter = new Intl.NumberFormat('es-MX');
+const requestStockLabels = {
+	insufficient: 'Inventario insuficiente',
+	low: 'Inventario poco disponible',
+	sufficient: 'Inventario suficiente',
+	unknown: 'Disponibilidad no disponible',
+	neutral: 'Solicitud confirmada',
+};
 
 function escapeHtml(value) {
 	return String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -47,6 +55,14 @@ function formatUnit(unit, quantity = 1) {
 	if (['pieza', 'piezas', 'pieza(s)'].includes(normalized)) return singular ? 'pieza' : 'piezas';
 	if (['caja', 'cajas', 'caja(s)'].includes(normalized)) return singular ? 'caja' : 'cajas';
 	return String(unit ?? '');
+}
+
+function requestStockStatus(foodId, requestedQuantity) {
+	if (!['warehouse', 'admin'].includes(currentUser?.role)) return 'unknown';
+	const available = availableStockByFood.get(Number(foodId));
+	if (available === undefined) return 'unknown';
+	if (available < requestedQuantity) return 'insufficient';
+	return available < requestedQuantity * 1.5 ? 'low' : 'sufficient';
 }
 
 function showToast(message) {
@@ -305,10 +321,21 @@ function renderRequests(requests, tbody = $('#requests-body')) {
 	}
 	tbody.innerHTML = requests.map((request) => {
 		const pending = request.status === 'Pendiente';
-		const requestedItems = Array.isArray(request.items) && request.items.length
-			? `<ul class="request-item-list">${request.items.map((item) =>
-				`<li><span>${escapeHtml(item.food)}</span><strong>${numberFormatter.format(item.quantity)} ${escapeHtml(formatUnit(item.unit, item.quantity))}</strong></li>`,
-			).join('')}</ul>`
+		const items = Array.isArray(request.items) ? request.items : [];
+		const requestedByFood = new Map();
+		items.forEach((item) => {
+			const foodId = Number(item.food_id);
+			requestedByFood.set(foodId, (requestedByFood.get(foodId) || 0) + Number(item.quantity));
+		});
+		const requestedItems = items.length
+			? `<ul class="request-item-list">${items.map((item) => {
+				const requestedQuantity = requestedByFood.get(Number(item.food_id)) || Number(item.quantity);
+				const stockState = pending ? requestStockStatus(item.food_id, requestedQuantity) : 'neutral';
+				const stateLabel = requestStockLabels[stockState];
+				const className = `stock-${stockState}`;
+				const quantityLabel = `${numberFormatter.format(item.quantity)} ${formatUnit(item.unit, item.quantity)}`;
+				return `<li class="${className}" title="${stateLabel}"><span>${escapeHtml(item.food)}</span><strong aria-label="${escapeHtml(`${quantityLabel}: ${stateLabel}`)}">${numberFormatter.format(item.quantity)} ${escapeHtml(formatUnit(item.unit, item.quantity))}</strong></li>`;
+			}).join('')}</ul>`
 			: '<span class="request-items-empty">Sin alimentos registrados</span>';
 		const action = ['warehouse', 'admin'].includes(currentUser?.role) && pending
 			? `<button class="row-action" type="button" data-fulfill="${request.id}">Surtir</button>`
@@ -357,6 +384,9 @@ function renderActivity(movements, container = $('#activity-list'), limit = 4) {
 }
 
 function renderDashboard(data) {
+	availableStockByFood = new Map(
+		data.stock_by_food.map((item) => [Number(item.id), Number(item.quantity)]),
+	);
 	$('#stat-units').textContent = numberFormatter.format(data.stats.available_units);
 	$('#stat-lots').textContent = numberFormatter.format(data.stats.available_lots);
 	$('#stat-pending').textContent = numberFormatter.format(data.stats.pending_requests);

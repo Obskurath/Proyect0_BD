@@ -169,6 +169,11 @@ import '../styles/global.css';
 								<tbody id="requests-body"><tr><td colspan="6"><div class="table-loading"><span class="spinner"></span> Cargando solicitudes…</div></td></tr></tbody>
 							</table>
 						</div>
+						<div class="stock-availability-legend" data-role-groups="admin,warehouse" hidden aria-label="Disponibilidad del inventario vigente">
+							<span><i class="availability-dot insufficient"></i>Insuficiente</span>
+							<span><i class="availability-dot low"></i>Poco</span>
+							<span><i class="availability-dot sufficient"></i>Suficiente</span>
+						</div>
 					</article>
 
 					<article class="panel activity-panel" id="trazabilidad">
@@ -293,6 +298,11 @@ import '../styles/global.css';
 					<thead><tr><th>FOLIO</th><th>ORGANIZACIÓN</th><th>FECHA</th><th>ALIMENTOS Y CANTIDADES</th><th>ESTADO</th><th></th></tr></thead>
 					<tbody data-full-requests-body><tr><td colspan="6"><div class="table-loading"><span class="spinner"></span> Cargando solicitudes…</div></td></tr></tbody>
 				</table>
+			</div>
+			<div class="stock-availability-legend dialog-stock-legend" data-role-groups="admin,warehouse" hidden aria-label="Disponibilidad del inventario vigente">
+				<span><i class="availability-dot insufficient"></i>Insuficiente</span>
+				<span><i class="availability-dot low"></i>Poco</span>
+				<span><i class="availability-dot sufficient"></i>Suficiente</span>
 			</div>
 		</div>
 	</dialog>

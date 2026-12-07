@@ -789,7 +789,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             batch = request_ids[offset:offset + 900]
             placeholders = ", ".join("?" for _ in batch)
             details = connection.execute(
-                f"""SELECT ds.IdSolicitud AS request_id, a.Nombre AS food,
+                f"""SELECT ds.IdSolicitud AS request_id, ds.IdAlimento AS food_id, a.Nombre AS food,
                            ds.Cantidad AS quantity, a.Unidad AS unit
                     FROM DetalleSolicitudes ds
                     JOIN Alimentos a ON a.IdAlimento = ds.IdAlimento
@@ -799,6 +799,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             ).fetchall()
             for detail in details:
                 request_items[detail["request_id"]].append({
+                    "food_id": detail["food_id"],
                     "food": detail["food"],
                     "quantity": detail["quantity"],
                     "unit": detail["unit"],
@@ -808,7 +809,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             for row in requests
         ]
         stock = [] if is_representative else connection.execute(
-            """SELECT a.Nombre AS name, a.Unidad AS unit, COALESCE(SUM(
+            """SELECT a.IdAlimento AS id, a.Nombre AS name, a.Unidad AS unit, COALESCE(SUM(
                       CASE WHEN l.Caducidad >= ? THEN l.Existencia ELSE 0 END), 0) AS quantity
                FROM Alimentos a LEFT JOIN Lotes l ON l.IdAlimento = a.IdAlimento
                GROUP BY a.IdAlimento, a.Nombre, a.Unidad ORDER BY quantity DESC, a.Nombre""",

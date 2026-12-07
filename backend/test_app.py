@@ -252,12 +252,13 @@ class TraceabilityApiTests(unittest.TestCase):
         self.assertEqual(
             request["items"],
             [
-                {"food": "Arroz", "quantity": 1, "unit": "kg"},
-                {"food": "Frijol", "quantity": 2, "unit": "kg"},
+                {"food_id": 1, "food": "Arroz", "quantity": 1, "unit": "kg"},
+                {"food_id": 2, "food": "Frijol", "quantity": 2, "unit": "kg"},
             ],
         )
         dashboard = self.client.get("/api/dashboard").get_json()
         self.assertEqual(dashboard["stats"]["pending_requests"], 1)
+        self.assertEqual(dashboard["stock_by_food"], [])
         self.assertTrue(
             any(request["id"] == response.get_json()["id"] for request in dashboard["requests"])
         )
@@ -275,6 +276,8 @@ class TraceabilityApiTests(unittest.TestCase):
         headers = self.login("admin")
         from datetime import date, timedelta
 
+        stock = self.client.get("/api/dashboard").get_json()["stock_by_food"]
+        self.assertTrue(any(food["id"] == 1 for food in stock))
         today = date.today()
         lot_response = self.client.post(
             "/api/lots",
