@@ -1,0 +1,85 @@
+classDiagram
+    direction LR
+
+    class Rol {
+        <<enumeration>>
+        admin
+        warehouse
+        representative
+    }
+
+    class EstadoSolicitud {
+        <<enumeration>>
+        Pendiente
+        Confirmada
+    }
+
+    class Donante {
+        +int IdDonante
+        +nvarchar Nombre
+        +varchar Correo
+        +varbinary IdentificadorFiscal
+    }
+
+    class Alimento {
+        +int IdAlimento
+        +nvarchar Nombre
+        +varchar Unidad
+    }
+
+    class Lote {
+        +int IdLote
+        +date Recepcion
+        +date Caducidad
+        +int Existencia
+    }
+
+    class Organizacion {
+        +int IdOrganizacion
+        +nvarchar Nombre
+        +nvarchar Zona
+        +varbinary Documento
+    }
+
+    class Usuario {
+        +int IdUsuario
+        +nvarchar Usuario
+        +nvarchar Nombre
+        +nvarchar PasswordHash
+        +Rol Rol
+        +bit Activo
+        +datetime2 Creado
+    }
+
+    class Solicitud {
+        +int IdSolicitud
+        +bigint Folio
+        +date Fecha
+        +EstadoSolicitud Estado
+    }
+
+    class DetalleSolicitud {
+        +int IdDetalle
+        +int Cantidad
+    }
+
+    class SalidaLote {
+        +int IdSalida
+        +int Cantidad
+        +datetime2 Fecha
+    }
+
+    Donante "1" --> "0..*" Lote : dona
+    Alimento "1" --> "0..*" Lote : clasifica
+    Organizacion "1" --> "0..*" Solicitud : realiza
+    Organizacion "0..1" --> "0..*" Usuario : asignada a
+    Solicitud "1" *-- "1..*" DetalleSolicitud : contiene
+    Alimento "1" --> "0..*" DetalleSolicitud : solicitado
+    DetalleSolicitud "1" --> "0..*" SalidaLote : se surte con
+    Lote "1" --> "0..*" SalidaLote : origen
+    Usuario --> Rol : tiene
+    Solicitud --> EstadoSolicitud : estado
+
+    note for Donante "IdentificadorFiscal se cifra con AES-256."
+    note for Organizacion "Documento se cifra con AES-256."
+    note for Usuario "PasswordHash usa Werkzeug; no se guarda la contraseña en texto plano."

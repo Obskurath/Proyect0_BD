@@ -6,17 +6,15 @@
   roles, datos de prueba, cifrado y caso de aceptación.
 - `../database/validar_entrega.sql`: verifica el surtido FEFO del caso de
   aceptación y el acceso autorizado a un dato cifrado.
-- `diagramas/modelo-entidad-relacion.puml`: modelo entidad–relación completo.
-- `diagramas/uml-casos-de-uso.puml`: actores y funcionalidades por rol.
-- `diagramas/uml-clases.puml`: clases del dominio.
-- `diagramas/uml-secuencia-surtido-fefo.puml`: secuencia del surtido.
+- `diagramas/`: modelo entidad–relación y tres diagramas UML en PlantUML
+  (`.puml`) y Mermaid (`.mmd`).
 - `evidencias/`: resultados de las pruebas automatizadas y compilación.
 - `presentacion-final.pdf`: presentación lista para exponer.
 - `../ENTREGA_Alimenta.zip`: copia portable del código y los materiales de
   entrega, sin entornos virtuales, dependencias instaladas ni bases locales.
 - `../backend/` y `../src/`: código Flask y Astro/Tailwind.
 
-Los diagramas son fuentes PlantUML editables. La presentación resume los cuatro
+Los diagramas son fuentes editables. La presentación resume los cuatro
 diagramas y el funcionamiento del sistema.
 
 ## Seguridad de datos

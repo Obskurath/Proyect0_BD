@@ -131,7 +131,7 @@ El paquete incluye:
   (4 del lote 1 y 3 del lote 2), las existencias finales y el descifrado
   autorizado sin mostrar el dato descifrado.
 - `docs/diagramas/`: modelo entidad–relación y UML de casos de uso, clases y
-  secuencia FEFO, en fuentes PlantUML editables.
+  secuencia FEFO, en fuentes PlantUML y Mermaid editables.
 - `docs/evidencias/`: resultados guardados de pruebas del backend y compilación.
 - `docs/presentacion-final.pdf`: exposición final del sistema.
 - `ENTREGA_Alimenta.zip`: paquete portable para entregar, sin dependencias
