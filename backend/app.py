@@ -5,7 +5,6 @@ import re
 import secrets
 import sqlite3
 import hmac
-import threading
 from collections.abc import Iterator, Mapping
 from datetime import date, datetime, timedelta
 from functools import wraps
@@ -21,20 +20,20 @@ SCHEMA = """
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS Donantes (
-    IdDonante INTEGER PRIMARY KEY AUTOINCREMENT,
-    Nombre TEXT NOT NULL CHECK(length(Nombre) <= 100),
-    Correo TEXT NOT NULL UNIQUE CHECK(length(Correo) <= 150),
+    IdDonante INTEGER PRIMARY KEY,
+    Nombre TEXT,
+    Correo TEXT,
     IdentificadorFiscal BLOB
 );
 CREATE TABLE IF NOT EXISTS Alimentos (
-    IdAlimento INTEGER PRIMARY KEY AUTOINCREMENT,
-    Nombre TEXT NOT NULL UNIQUE CHECK(length(Nombre) <= 100),
-    Unidad TEXT NOT NULL CHECK(length(Unidad) BETWEEN 1 AND 15)
+    IdAlimento INTEGER PRIMARY KEY,
+    Nombre TEXT,
+    Unidad TEXT
 );
 CREATE TABLE IF NOT EXISTS Usuarios (
     IdUsuario INTEGER PRIMARY KEY AUTOINCREMENT,
-    Usuario TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK(length(Usuario) BETWEEN 3 AND 32),
-    Nombre TEXT NOT NULL CHECK(length(Nombre) BETWEEN 1 AND 100),
+    Usuario TEXT NOT NULL UNIQUE,
+    Nombre TEXT NOT NULL,
     PasswordHash TEXT NOT NULL,
     Rol TEXT NOT NULL CHECK(Rol IN ('admin', 'warehouse', 'representative')),
     IdOrganizacion INTEGER REFERENCES Organizaciones(IdOrganizacion),
@@ -45,142 +44,137 @@ CREATE TABLE IF NOT EXISTS Usuarios (
 );
 CREATE INDEX IF NOT EXISTS IX_Usuarios_Rol ON Usuarios(Rol, Activo);
 CREATE TABLE IF NOT EXISTS Lotes (
-    IdLote INTEGER PRIMARY KEY AUTOINCREMENT,
-    IdDonante INTEGER NOT NULL REFERENCES Donantes(IdDonante),
-    IdAlimento INTEGER NOT NULL REFERENCES Alimentos(IdAlimento),
-    Recepcion TEXT NOT NULL,
-    Caducidad TEXT NOT NULL,
-    Existencia INTEGER NOT NULL CHECK(Existencia BETWEEN 0 AND 9999),
-    CHECK(Caducidad >= Recepcion)
+   IdLote INTEGER PRIMARY KEY,
+   IdDonante INTEGER REFERENCES Donantes(IdDonante),
+   IdAlimento INTEGER REFERENCES Alimentos(IdAlimento),
+   Recepcion TEXT,
+   Caducidad TEXT,
+   Existencia INTEGER
 );
-CREATE INDEX IF NOT EXISTS IX_Lotes_Alimento_Caducidad_Id
-    ON Lotes(IdAlimento, Caducidad, IdLote);
-CREATE INDEX IF NOT EXISTS IX_Donantes_Correo ON Donantes(Correo);
-
+CREATE INDEX IF NOT EXISTS Donantes_Correo ON Donantes(Correo);
+CREATE INDEX IF NOT EXISTS Lotes_IdAlimento_Caducidad ON Lotes(IdAlimento, Caducidad);
 CREATE TABLE IF NOT EXISTS Organizaciones (
-    IdOrganizacion INTEGER PRIMARY KEY AUTOINCREMENT,
-    Nombre TEXT NOT NULL UNIQUE CHECK(length(Nombre) <= 120),
-    Zona TEXT NOT NULL CHECK(length(Zona) <= 80),
+   IdOrganizacion INTEGER PRIMARY KEY,
+   Nombre TEXT,
+   Zona TEXT,
     Documento BLOB
 );
 CREATE TABLE IF NOT EXISTS Solicitudes (
-    IdSolicitud INTEGER PRIMARY KEY AUTOINCREMENT,
-    Folio INTEGER NOT NULL UNIQUE,
-    IdOrganizacion INTEGER NOT NULL REFERENCES Organizaciones(IdOrganizacion),
-    Fecha TEXT NOT NULL,
-    Estado TEXT NOT NULL CHECK(Estado IN ('Pendiente', 'Confirmada'))
+   IdSolicitud INTEGER PRIMARY KEY,
+   Folio INTEGER UNIQUE,
+   IdOrganizacion INTEGER REFERENCES Organizaciones(IdOrganizacion),
+   Fecha TEXT,
+   Estado TEXT CHECK(Estado IN ('Pendiente', 'Confirmada'))
 );
 CREATE TABLE IF NOT EXISTS DetalleSolicitudes (
-    IdDetalle INTEGER PRIMARY KEY AUTOINCREMENT,
-    IdSolicitud INTEGER NOT NULL REFERENCES Solicitudes(IdSolicitud) ON DELETE CASCADE,
-    IdAlimento INTEGER NOT NULL REFERENCES Alimentos(IdAlimento),
-    Cantidad INTEGER NOT NULL CHECK(Cantidad BETWEEN 1 AND 9999),
-    UNIQUE(IdSolicitud, IdAlimento)
+   IdDetalle INTEGER PRIMARY KEY,
+   IdSolicitud INTEGER REFERENCES Solicitudes(IdSolicitud),
+   IdAlimento INTEGER REFERENCES Alimentos(IdAlimento),
+   Cantidad INTEGER
 );
 CREATE TABLE IF NOT EXISTS SalidasLote (
-    IdSalida INTEGER PRIMARY KEY AUTOINCREMENT,
-    IdDetalle INTEGER NOT NULL REFERENCES DetalleSolicitudes(IdDetalle),
-    IdLote INTEGER NOT NULL REFERENCES Lotes(IdLote),
-    Cantidad INTEGER NOT NULL CHECK(Cantidad BETWEEN 1 AND 9999),
-    Fecha TEXT NOT NULL
+   IdSalida INTEGER PRIMARY KEY,
+   IdDetalle INTEGER REFERENCES DetalleSolicitudes(IdDetalle),
+   IdLote INTEGER REFERENCES Lotes(IdLote),
+   Cantidad INTEGER CHECK(Cantidad > 0),
+   Fecha TEXT
 );
-CREATE INDEX IF NOT EXISTS IX_SalidasLote_Detalle ON SalidasLote(IdDetalle);
 
-CREATE TABLE IF NOT EXISTS AuditoriaLotes (
+CREATE TABLE IF NOT EXISTS LotesAuditoria (
+   IdAuditoria INTEGER PRIMARY KEY AUTOINCREMENT,
+   Operacion TEXT,
+   FechaOperacion TEXT DEFAULT CURRENT_TIMESTAMP,
+   Usuario TEXT DEFAULT 'system',
+   IdLote INTEGER,
+   ExistenciaAnterior INTEGER,
+   ExistenciaActual INTEGER
+);
+CREATE TABLE IF NOT EXISTS SolicitudesAuditoria (
     IdAuditoria INTEGER PRIMARY KEY AUTOINCREMENT,
-    Operacion TEXT NOT NULL,
-    Fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    Usuario TEXT NOT NULL,
-    ValoresAnteriores TEXT,
-    ValoresNuevos TEXT
+   Operacion TEXT,
+   FechaOperacion TEXT DEFAULT CURRENT_TIMESTAMP,
+   Usuario TEXT DEFAULT 'system',
+   IdSolicitud INTEGER,
+   EstadoAnterior TEXT,
+   EstadoActual TEXT
 );
-CREATE TABLE IF NOT EXISTS AuditoriaSolicitudes (
+CREATE TABLE IF NOT EXISTS SalidasLoteAuditoria (
     IdAuditoria INTEGER PRIMARY KEY AUTOINCREMENT,
-    Operacion TEXT NOT NULL,
-    Fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    Usuario TEXT NOT NULL,
-    ValoresAnteriores TEXT,
-    ValoresNuevos TEXT
+   Operacion TEXT,
+   FechaOperacion TEXT DEFAULT CURRENT_TIMESTAMP,
+   Usuario TEXT DEFAULT 'system',
+   IdSalida INTEGER,
+   CantidadAnterior INTEGER,
+   CantidadActual INTEGER
 );
-CREATE TABLE IF NOT EXISTS AuditoriaSalidasLote (
-    IdAuditoria INTEGER PRIMARY KEY AUTOINCREMENT,
-    Operacion TEXT NOT NULL,
-    Fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    Usuario TEXT NOT NULL,
-    ValoresAnteriores TEXT,
-    ValoresNuevos TEXT
+CREATE TABLE IF NOT EXISTS ErroresLog (
+   IdError INTEGER PRIMARY KEY AUTOINCREMENT,
+   Numero INTEGER,
+   Mensaje TEXT,
+   Procedimiento TEXT,
+   FechaError TEXT DEFAULT CURRENT_TIMESTAMP
 );
-CREATE TABLE IF NOT EXISTS SecuenciaFolios (
-    Id INTEGER PRIMARY KEY CHECK(Id = 1),
-    UltimoFolio INTEGER NOT NULL
+CREATE TABLE IF NOT EXISTS Lotes2025 (
+   IdLote INTEGER PRIMARY KEY,
+   IdDonante INTEGER,
+   IdAlimento INTEGER,
+   Recepcion TEXT NOT NULL CHECK(Recepcion < '2026-01-01'),
+   Caducidad TEXT,
+   Existencia INTEGER
 );
-INSERT OR IGNORE INTO SecuenciaFolios(Id, UltimoFolio) VALUES (1, 202600000);
+CREATE TABLE IF NOT EXISTS Lotes2026 (
+   IdLote INTEGER PRIMARY KEY,
+   IdDonante INTEGER,
+   IdAlimento INTEGER,
+   Recepcion TEXT NOT NULL CHECK(Recepcion >= '2026-01-01' AND Recepcion < '2027-01-01'),
+   Caducidad TEXT,
+   Existencia INTEGER
+);
 
-CREATE TRIGGER IF NOT EXISTS TR_Lotes_Insert_Auditoria AFTER INSERT ON Lotes BEGIN
-    INSERT INTO AuditoriaLotes(Operacion, Usuario, ValoresNuevos)
-    VALUES ('INSERT', demo_actor(), json_object('IdLote', NEW.IdLote, 'IdDonante', NEW.IdDonante,
-        'IdAlimento', NEW.IdAlimento, 'Recepcion', NEW.Recepcion, 'Caducidad', NEW.Caducidad, 'Existencia', NEW.Existencia));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Lotes_Insert AFTER INSERT ON Lotes BEGIN
+   INSERT INTO LotesAuditoria(Operacion, Usuario, IdLote, ExistenciaActual)
+   VALUES ('INSERT', demo_actor(), NEW.IdLote, NEW.Existencia);
 END;
-CREATE TRIGGER IF NOT EXISTS TR_Lotes_Update_Auditoria AFTER UPDATE ON Lotes BEGIN
-    INSERT INTO AuditoriaLotes(Operacion, Usuario, ValoresAnteriores, ValoresNuevos)
-    VALUES ('UPDATE', demo_actor(), json_object('IdLote', OLD.IdLote, 'IdDonante', OLD.IdDonante,
-        'IdAlimento', OLD.IdAlimento, 'Recepcion', OLD.Recepcion, 'Caducidad', OLD.Caducidad, 'Existencia', OLD.Existencia),
-        json_object('IdLote', NEW.IdLote, 'IdDonante', NEW.IdDonante, 'IdAlimento', NEW.IdAlimento,
-        'Recepcion', NEW.Recepcion, 'Caducidad', NEW.Caducidad, 'Existencia', NEW.Existencia));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Lotes_Update AFTER UPDATE ON Lotes BEGIN
+   INSERT INTO LotesAuditoria(Operacion, Usuario, IdLote, ExistenciaAnterior, ExistenciaActual)
+   VALUES ('UPDATE', demo_actor(), NEW.IdLote, OLD.Existencia, NEW.Existencia);
 END;
-CREATE TRIGGER IF NOT EXISTS TR_Lotes_Delete_Auditoria AFTER DELETE ON Lotes BEGIN
-    INSERT INTO AuditoriaLotes(Operacion, Usuario, ValoresAnteriores)
-    VALUES ('DELETE', demo_actor(), json_object('IdLote', OLD.IdLote, 'IdDonante', OLD.IdDonante,
-        'IdAlimento', OLD.IdAlimento, 'Recepcion', OLD.Recepcion, 'Caducidad', OLD.Caducidad, 'Existencia', OLD.Existencia));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Lotes_Delete AFTER DELETE ON Lotes BEGIN
+   INSERT INTO LotesAuditoria(Operacion, Usuario, IdLote, ExistenciaAnterior)
+   VALUES ('DELETE', demo_actor(), OLD.IdLote, OLD.Existencia);
 END;
-CREATE TRIGGER IF NOT EXISTS TR_Solicitudes_Insert_Auditoria AFTER INSERT ON Solicitudes BEGIN
-    INSERT INTO AuditoriaSolicitudes(Operacion, Usuario, ValoresNuevos)
-    VALUES ('INSERT', demo_actor(), json_object('IdSolicitud', NEW.IdSolicitud, 'Folio', NEW.Folio,
-        'IdOrganizacion', NEW.IdOrganizacion, 'Fecha', NEW.Fecha, 'Estado', NEW.Estado));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Solicitudes_Insert AFTER INSERT ON Solicitudes BEGIN
+   INSERT INTO SolicitudesAuditoria(Operacion, Usuario, IdSolicitud, EstadoActual)
+   VALUES ('INSERT', demo_actor(), NEW.IdSolicitud, NEW.Estado);
 END;
-CREATE TRIGGER IF NOT EXISTS TR_Solicitudes_Update_Auditoria AFTER UPDATE ON Solicitudes BEGIN
-    INSERT INTO AuditoriaSolicitudes(Operacion, Usuario, ValoresAnteriores, ValoresNuevos)
-    VALUES ('UPDATE', demo_actor(), json_object('IdSolicitud', OLD.IdSolicitud, 'Folio', OLD.Folio,
-        'IdOrganizacion', OLD.IdOrganizacion, 'Fecha', OLD.Fecha, 'Estado', OLD.Estado),
-        json_object('IdSolicitud', NEW.IdSolicitud, 'Folio', NEW.Folio,
-        'IdOrganizacion', NEW.IdOrganizacion, 'Fecha', NEW.Fecha, 'Estado', NEW.Estado));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Solicitudes_Update AFTER UPDATE ON Solicitudes BEGIN
+   INSERT INTO SolicitudesAuditoria(Operacion, Usuario, IdSolicitud, EstadoAnterior, EstadoActual)
+   VALUES ('UPDATE', demo_actor(), NEW.IdSolicitud, OLD.Estado, NEW.Estado);
 END;
-CREATE TRIGGER IF NOT EXISTS TR_Solicitudes_Delete_Auditoria AFTER DELETE ON Solicitudes BEGIN
-    INSERT INTO AuditoriaSolicitudes(Operacion, Usuario, ValoresAnteriores)
-    VALUES ('DELETE', demo_actor(), json_object('IdSolicitud', OLD.IdSolicitud, 'Folio', OLD.Folio,
-        'IdOrganizacion', OLD.IdOrganizacion, 'Fecha', OLD.Fecha, 'Estado', OLD.Estado));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Solicitudes_Delete AFTER DELETE ON Solicitudes BEGIN
+   INSERT INTO SolicitudesAuditoria(Operacion, Usuario, IdSolicitud, EstadoAnterior)
+   VALUES ('DELETE', demo_actor(), OLD.IdSolicitud, OLD.Estado);
 END;
-CREATE TRIGGER IF NOT EXISTS TR_Salidas_Insert_Auditoria AFTER INSERT ON SalidasLote BEGIN
-    INSERT INTO AuditoriaSalidasLote(Operacion, Usuario, ValoresNuevos)
-    VALUES ('INSERT', demo_actor(), json_object('IdSalida', NEW.IdSalida, 'IdDetalle', NEW.IdDetalle,
-        'IdLote', NEW.IdLote, 'Cantidad', NEW.Cantidad, 'Fecha', NEW.Fecha));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Salidas_Insert AFTER INSERT ON SalidasLote BEGIN
+   INSERT INTO SalidasLoteAuditoria(Operacion, Usuario, IdSalida, CantidadActual)
+   VALUES ('INSERT', demo_actor(), NEW.IdSalida, NEW.Cantidad);
 END;
-CREATE TRIGGER IF NOT EXISTS TR_Salidas_Update_Auditoria AFTER UPDATE ON SalidasLote BEGIN
-    INSERT INTO AuditoriaSalidasLote(Operacion, Usuario, ValoresAnteriores, ValoresNuevos)
-    VALUES ('UPDATE', demo_actor(), json_object('IdSalida', OLD.IdSalida, 'IdDetalle', OLD.IdDetalle,
-        'IdLote', OLD.IdLote, 'Cantidad', OLD.Cantidad, 'Fecha', OLD.Fecha),
-        json_object('IdSalida', NEW.IdSalida, 'IdDetalle', NEW.IdDetalle,
-        'IdLote', NEW.IdLote, 'Cantidad', NEW.Cantidad, 'Fecha', NEW.Fecha));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Salidas_Update AFTER UPDATE ON SalidasLote BEGIN
+   INSERT INTO SalidasLoteAuditoria(Operacion, Usuario, IdSalida, CantidadAnterior, CantidadActual)
+   VALUES ('UPDATE', demo_actor(), NEW.IdSalida, OLD.Cantidad, NEW.Cantidad);
 END;
-CREATE TRIGGER IF NOT EXISTS TR_Salidas_Delete_Auditoria AFTER DELETE ON SalidasLote BEGIN
-    INSERT INTO AuditoriaSalidasLote(Operacion, Usuario, ValoresAnteriores)
-    VALUES ('DELETE', demo_actor(), json_object('IdSalida', OLD.IdSalida, 'IdDetalle', OLD.IdDetalle,
-        'IdLote', OLD.IdLote, 'Cantidad', OLD.Cantidad, 'Fecha', OLD.Fecha));
+CREATE TRIGGER IF NOT EXISTS Tr_Aud_Salidas_Delete AFTER DELETE ON SalidasLote BEGIN
+   INSERT INTO SalidasLoteAuditoria(Operacion, Usuario, IdSalida, CantidadAnterior)
+   VALUES ('DELETE', demo_actor(), OLD.IdSalida, OLD.Cantidad);
 END;
-
-CREATE TRIGGER IF NOT EXISTS TR_Salida_Alimento_Insert
+CREATE TRIGGER IF NOT EXISTS Tr_Val_Salidas_Insert
 BEFORE INSERT ON SalidasLote
 WHEN (SELECT IdAlimento FROM DetalleSolicitudes WHERE IdDetalle = NEW.IdDetalle)
-     != (SELECT IdAlimento FROM Lotes WHERE IdLote = NEW.IdLote)
+    <> (SELECT IdAlimento FROM Lotes WHERE IdLote = NEW.IdLote)
+ OR (SELECT Existencia FROM Lotes WHERE IdLote = NEW.IdLote) <= 0
+ OR (SELECT Caducidad FROM Lotes WHERE IdLote = NEW.IdLote) < date(NEW.Fecha)
 BEGIN
-    SELECT RAISE(ABORT, 'El lote no corresponde al alimento solicitado.');
-END;
-CREATE TRIGGER IF NOT EXISTS TR_Salida_Lote_Elegible_Insert
-BEFORE INSERT ON SalidasLote
-WHEN (SELECT Existencia FROM Lotes WHERE IdLote = NEW.IdLote) < NEW.Cantidad
-  OR (SELECT Caducidad FROM Lotes WHERE IdLote = NEW.IdLote) < date(NEW.Fecha)
-BEGIN
-    SELECT RAISE(ABORT, 'El lote no tiene existencias o ya caducó.');
+   SELECT RAISE(ABORT, 'Salida inválida o lote no elegible.');
 END;
 """
 
@@ -191,7 +185,6 @@ ROLE_LABELS = {
 }
 ROLE_IDS = set(ROLE_LABELS)
 MAX_QUANTITY = 9999
-MAX_REQUEST_ITEMS = 20
 
 
 class SqlServerRow(Mapping[str, Any]):
@@ -303,6 +296,32 @@ def next_sqlserver_id(connection: SqlServerConnection, table: str, column: str) 
     return int(value)
 
 
+def register_sqlserver_request(
+    connection: SqlServerConnection,
+    organization_id: int,
+    request_date: date,
+    items: list[tuple[int, int]],
+) -> tuple[int, int]:
+    request_id = next_sqlserver_id(connection, "Solicitudes", "IdSolicitud")
+    first_detail_id = next_sqlserver_id(connection, "DetalleSolicitudes", "IdDetalle")
+    for index, (food_id, quantity) in enumerate(items):
+        connection.execute(
+            "EXEC dbo.Sp_RegistrarSolicitud ?, ?, ?, ?, ?, ?",
+            (
+                request_id,
+                organization_id,
+                request_date,
+                first_detail_id + index,
+                food_id,
+                quantity,
+            ),
+        )
+    folio = connection.execute(
+        "SELECT Folio FROM dbo.Solicitudes WHERE IdSolicitud = ?", (request_id,)
+    ).fetchone()[0]
+    return request_id, int(folio)
+
+
 def get_db() -> Any:
     if "db" not in g:
         if uses_sql_server():
@@ -315,7 +334,7 @@ def get_db() -> Any:
             raw_connection = pyodbc.connect(connection_string, timeout=5, autocommit=False)
             connection = SqlServerConnection(raw_connection)
             g.db = connection
-            ensure_sqlserver_schema(connection)
+            validate_sqlserver_schema(connection)
         else:
             connection = sqlite3.connect(current_app.config["DATABASE"], timeout=5)
             connection.row_factory = sqlite3.Row
@@ -328,113 +347,46 @@ def get_db() -> Any:
     return g.db
 
 
-def ensure_sqlserver_schema(connection: SqlServerConnection) -> None:
-    lock = current_app.extensions["alimenta_schema_lock"]
+def validate_sqlserver_schema(connection: SqlServerConnection) -> None:
     if current_app.extensions["alimenta_sqlserver_schema_ready"]:
         return
-    with lock:
-        if current_app.extensions["alimenta_sqlserver_schema_ready"]:
-            return
-        connection.execute(
-            """DECLARE @lock_result int;
-               EXEC @lock_result = sys.sp_getapplock
-                   @Resource = N'AlimentaWebSchema',
-                   @LockMode = 'Exclusive',
-                   @LockOwner = 'Transaction',
-                   @LockTimeout = 10000;
-               IF @lock_result < 0 THROW 51000, 'No se pudo bloquear la inicialización de Alimenta.', 1;"""
+
+    tables = {
+        row["name"]
+        for row in connection.execute(
+            "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(N'dbo')"
+        ).fetchall()
+    }
+    procedures = {
+        row["name"]
+        for row in connection.execute(
+            "SELECT name FROM sys.procedures WHERE schema_id = SCHEMA_ID(N'dbo')"
+        ).fetchall()
+    }
+    sequences = {
+        row["name"]
+        for row in connection.execute(
+            "SELECT name FROM sys.sequences WHERE schema_id = SCHEMA_ID(N'dbo')"
+        ).fetchall()
+    }
+    required_tables = {
+        "Donantes", "Alimentos", "Lotes", "Organizaciones", "Usuarios",
+        "Solicitudes", "DetalleSolicitudes", "SalidasLote", "LotesAuditoria",
+        "SolicitudesAuditoria", "SalidasLoteAuditoria", "ErroresLog",
+        "Lotes2025", "Lotes2026",
+    }
+    required_procedures = {
+        "Sp_RecibirLote", "Sp_RegistrarSolicitud",
+        "Sp_SurtirSolicitud", "Sp_ConsultarOrigenSalida",
+    }
+    missing = (required_tables - tables) | (required_procedures - procedures)
+    if "Seq_Folio" not in sequences:
+        missing.add("Seq_Folio")
+    if missing:
+        raise RuntimeError(
+            "La base no coincide con database/2.sql. Faltan: " + ", ".join(sorted(missing))
         )
-        connection.execute(
-            """IF OBJECT_ID(N'dbo.Usuarios', N'U') IS NULL
-               BEGIN
-                   CREATE TABLE dbo.Usuarios (
-                       IdUsuario INT IDENTITY(1,1) PRIMARY KEY,
-                       Usuario NVARCHAR(32) NOT NULL UNIQUE,
-                       Nombre NVARCHAR(100) NOT NULL,
-                       PasswordHash NVARCHAR(512) NOT NULL,
-                       Rol VARCHAR(20) NOT NULL CHECK (Rol IN ('admin', 'warehouse', 'representative')),
-                       IdOrganizacion INT NULL REFERENCES dbo.Organizaciones(IdOrganizacion),
-                       Activo BIT NOT NULL DEFAULT 1 CHECK (Activo IN (0, 1)),
-                       Creado DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-                       CHECK ((Rol = 'representative' AND IdOrganizacion IS NOT NULL)
-                           OR (Rol <> 'representative' AND IdOrganizacion IS NULL))
-                   );
-                   CREATE INDEX IX_Usuarios_Rol ON dbo.Usuarios(Rol, Activo);
-               END;
-               DECLARE @legacyCheck sysname;
-               DECLARE @legacySql nvarchar(300);
-               WHILE EXISTS (
-                   SELECT 1 FROM sys.check_constraints
-                   WHERE parent_object_id = OBJECT_ID(N'dbo.Lotes')
-               )
-               BEGIN
-                   SELECT TOP (1) @legacyCheck = name FROM sys.check_constraints
-                   WHERE parent_object_id = OBJECT_ID(N'dbo.Lotes');
-                   SET @legacySql = N'ALTER TABLE dbo.Lotes DROP CONSTRAINT ' + QUOTENAME(@legacyCheck);
-                   EXEC sys.sp_executesql @legacySql;
-               END;
-               WHILE EXISTS (
-                   SELECT 1 FROM sys.check_constraints
-                   WHERE parent_object_id = OBJECT_ID(N'dbo.DetalleSolicitudes')
-               )
-               BEGIN
-                   SELECT TOP (1) @legacyCheck = name FROM sys.check_constraints
-                   WHERE parent_object_id = OBJECT_ID(N'dbo.DetalleSolicitudes');
-                   SET @legacySql = N'ALTER TABLE dbo.DetalleSolicitudes DROP CONSTRAINT ' + QUOTENAME(@legacyCheck);
-                   EXEC sys.sp_executesql @legacySql;
-               END;
-               WHILE EXISTS (
-                   SELECT 1 FROM sys.check_constraints
-                   WHERE parent_object_id = OBJECT_ID(N'dbo.SalidasLote')
-                     AND definition LIKE N'%9999%'
-               )
-               BEGIN
-                   SELECT TOP (1) @legacyCheck = name FROM sys.check_constraints
-                   WHERE parent_object_id = OBJECT_ID(N'dbo.SalidasLote')
-                     AND definition LIKE N'%9999%';
-                   SET @legacySql = N'ALTER TABLE dbo.SalidasLote DROP CONSTRAINT ' + QUOTENAME(@legacyCheck);
-                   EXEC sys.sp_executesql @legacySql;
-               END;
-               IF NOT EXISTS (
-                   SELECT 1 FROM sys.check_constraints
-                   WHERE parent_object_id = OBJECT_ID(N'dbo.SalidasLote')
-                     AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(definition, N'[', N''), N']', N''), N'(', N''), N')', N''), N' ', N'') = N'Cantidad>0'
-               )
-                   ALTER TABLE dbo.SalidasLote ADD CHECK (Cantidad > 0);
-               IF EXISTS (
-                   SELECT 1 FROM sys.key_constraints
-                   WHERE parent_object_id = OBJECT_ID(N'dbo.DetalleSolicitudes')
-                     AND name = N'UQ_DetalleSolicitudes_Solicitud_Alimento'
-               )
-                   ALTER TABLE dbo.DetalleSolicitudes
-                       DROP CONSTRAINT UQ_DetalleSolicitudes_Solicitud_Alimento;
-               IF EXISTS (
-                   SELECT 1 FROM sys.indexes
-                   WHERE object_id = OBJECT_ID(N'dbo.DetalleSolicitudes')
-                     AND name = N'UX_DetalleSolicitudes_Solicitud_Alimento'
-                     AND is_unique_constraint = 0
-               )
-                   DROP INDEX UX_DetalleSolicitudes_Solicitud_Alimento ON dbo.DetalleSolicitudes;"""
-        )
-        user_count = connection.execute("SELECT COUNT(*) FROM dbo.Usuarios").fetchone()[0]
-        if user_count == 0:
-            initial_accounts = [
-                ("admin", "Administración", os.environ.get("ALIMENTA_DEMO_ADMIN_PASSWORD", "AdminDemo2026!"), "admin", None),
-                ("almacen", "Equipo de almacén", os.environ.get("ALIMENTA_DEMO_WAREHOUSE_PASSWORD", "AlmacenDemo2026!"), "warehouse", None),
-                ("representante", "Representante Casa Hogar Esperanza", os.environ.get("ALIMENTA_DEMO_REPRESENTATIVE_PASSWORD", "RepresentaDemo2026!"), "representative", 1),
-            ]
-            for _username, _name, password, _role, _organization_id in initial_accounts:
-                validate_password(password)
-            connection.executemany(
-                """INSERT INTO dbo.Usuarios(Usuario, Nombre, PasswordHash, Rol, IdOrganizacion)
-                   VALUES (?, ?, ?, ?, ?)""",
-                [
-                    (username, name, generate_password_hash(password), role, organization_id)
-                    for username, name, password, role, organization_id in initial_accounts
-                ],
-            )
-        connection.commit()
-        current_app.extensions["alimenta_sqlserver_schema_ready"] = True
+    current_app.extensions["alimenta_sqlserver_schema_ready"] = True
 
 
 def close_db(_error: BaseException | None = None) -> None:
@@ -453,108 +405,55 @@ def initialize_database(app: Flask) -> None:
     connection.executescript(SCHEMA)
 
     if connection.execute("SELECT COUNT(*) FROM Donantes").fetchone()[0] == 0:
-        today = date.today()
         connection.executemany(
-            "INSERT INTO Donantes(Nombre, Correo) VALUES (?, ?)",
+            "INSERT INTO Donantes(IdDonante, Nombre, Correo) VALUES (?, ?, ?)",
             [
-                ("Cooperativa del Valle", "donaciones@cooperativavalle.org"),
-                ("Mercado Central", "apoyo@mercadocentral.org"),
-                ("Red de Productores", "contacto@productores.org"),
+                (1, "Granja San Jose", "contacto@granjasanjose.mx"),
+                (2, "Panaderia La Espiga", "ventas@laespiga.mx"),
             ],
         )
         connection.executemany(
-            "INSERT INTO Alimentos(Nombre, Unidad) VALUES (?, ?)",
-            [("Arroz", "kg"), ("Frijol", "kg"), ("Pasta", "paquete"), ("Avena", "kg")],
+            "INSERT INTO Alimentos(IdAlimento, Nombre, Unidad) VALUES (?, ?, ?)",
+            [(1, "Arroz", "kg"), (2, "Frijol", "kg")],
         )
         connection.executemany(
-            "INSERT INTO Organizaciones(Nombre, Zona) VALUES (?, ?)",
+            "INSERT INTO Organizaciones(IdOrganizacion, Nombre, Zona) VALUES (?, ?, ?)",
             [
-                ("Comedor Manos Unidas", "Centro"),
-                ("Casa Comunitaria La Esperanza", "Norte"),
-                ("Red de Apoyo Familiar", "Sur"),
+                (1, "Casa Hogar Esperanza", "Norte"),
+                (2, "Comedor Comunitario Luz", "Sur"),
+                (3, "Asilo San Rafael", "Norte"),
             ],
         )
         connection.executemany(
             """INSERT INTO Lotes(IdLote, IdDonante, IdAlimento, Recepcion, Caducidad, Existencia)
                VALUES (?, ?, ?, ?, ?, ?)""",
             [
-                (
-                    302,
-                    1,
-                    1,
-                    (today - date.resolution).isoformat(),
-                    (today + timedelta(days=24)).isoformat(),
-                    4,
-                ),
-                (
-                    303,
-                    2,
-                    1,
-                    (today - date.resolution).isoformat(),
-                    (today + timedelta(days=42)).isoformat(),
-                    5,
-                ),
-                (
-                    304,
-                    3,
-                    2,
-                    (today - date.resolution).isoformat(),
-                    (today + timedelta(days=55)).isoformat(),
-                    30,
-                ),
-                (
-                    305,
-                    2,
-                    3,
-                    (today - date.resolution).isoformat(),
-                    (today + timedelta(days=7)).isoformat(),
-                    18,
-                ),
-                (
-                    306,
-                    1,
-                    4,
-                    (today - date.resolution).isoformat(),
-                    (today + timedelta(days=93)).isoformat(),
-                    25,
-                ),
+                (1, 1, 1, "2025-11-10", "2027-01-31", 4),
+                (2, 2, 1, "2026-01-20", "2027-03-31", 5),
+                (3, 1, 1, "2025-12-05", "2026-03-31", 10),
+                (4, 2, 2, "2026-02-01", "2027-05-31", 20),
             ],
         )
         connection.execute(
-            "INSERT INTO Solicitudes(IdSolicitud, Folio, IdOrganizacion, Fecha, Estado) VALUES (1, 202600107, 2, ?, 'Confirmada')",
-            ((today - date.resolution).isoformat(),),
+            """INSERT INTO Solicitudes(IdSolicitud, Folio, IdOrganizacion, Fecha, Estado)
+               VALUES (1, 1000, 1, '2026-02-10', 'Pendiente')"""
         )
         connection.execute(
-            "INSERT INTO DetalleSolicitudes(IdDetalle, IdSolicitud, IdAlimento, Cantidad) VALUES (1, 1, 2, 10)"
+            """INSERT INTO DetalleSolicitudes(IdDetalle, IdSolicitud, IdAlimento, Cantidad)
+               VALUES (1, 1, 1, 7)"""
         )
         connection.execute(
-            "INSERT INTO SalidasLote(IdSalida, IdDetalle, IdLote, Cantidad, Fecha) VALUES (1, 1, 304, 10, ?)",
-            (datetime.combine(today - date.resolution, datetime.min.time()).replace(hour=9, minute=30).isoformat(),),
+            """INSERT INTO SalidasLote(IdSalida, IdDetalle, IdLote, Cantidad, Fecha)
+               VALUES (1, 1, 1, 4, '2026-02-10T00:00:00'),
+                      (2, 1, 2, 3, '2026-02-10T00:00:00')"""
         )
-        connection.execute("UPDATE Lotes SET Existencia = 20 WHERE IdLote = 304")
+        connection.execute("UPDATE Lotes SET Existencia = 0 WHERE IdLote = 1")
+        connection.execute("UPDATE Lotes SET Existencia = 2 WHERE IdLote = 2")
+        connection.execute("UPDATE Solicitudes SET Estado = 'Confirmada' WHERE IdSolicitud = 1")
+        connection.execute("INSERT INTO Lotes2025 SELECT * FROM Lotes WHERE Recepcion < '2026-01-01'")
         connection.execute(
-            "INSERT INTO Solicitudes(IdSolicitud, Folio, IdOrganizacion, Fecha, Estado) VALUES (2, 202600108, 1, ?, 'Pendiente')",
-            (today.isoformat(),),
-        )
-        connection.execute(
-            "INSERT INTO DetalleSolicitudes(IdDetalle, IdSolicitud, IdAlimento, Cantidad) VALUES (2, 2, 1, 7)"
-        )
-        connection.execute("UPDATE SecuenciaFolios SET UltimoFolio = 202600108 WHERE Id = 1")
-    if connection.execute("SELECT COUNT(*) FROM Usuarios").fetchone()[0] == 0:
-        initial_accounts = [
-            ("admin", "Administración", os.environ.get("ALIMENTA_DEMO_ADMIN_PASSWORD", "AdminDemo2026!"), "admin", None),
-            ("almacen", "Equipo de almacén", os.environ.get("ALIMENTA_DEMO_WAREHOUSE_PASSWORD", "AlmacenDemo2026!"), "warehouse", None),
-            ("representante", "Representante Manos Unidas", os.environ.get("ALIMENTA_DEMO_REPRESENTATIVE_PASSWORD", "RepresentaDemo2026!"), "representative", 1),
-        ]
-        for _username, _name, password, _role, _organization_id in initial_accounts:
-            validate_password(password)
-        connection.executemany(
-            """INSERT INTO Usuarios(Usuario, Nombre, PasswordHash, Rol, IdOrganizacion)
-               VALUES (?, ?, ?, ?, ?)""",
-            [
-                (username, name, generate_password_hash(password), role, organization_id)
-                for username, name, password, role, organization_id in initial_accounts
-            ],
+            """INSERT INTO Lotes2026 SELECT * FROM Lotes
+               WHERE Recepcion >= '2026-01-01' AND Recepcion < '2027-01-01'"""
         )
     connection.commit()
     connection.close()
@@ -563,51 +462,62 @@ def initialize_database(app: Flask) -> None:
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_mapping(
-        DATABASE=os.environ.get("ALIMENTA_DATABASE", os.path.join(app.instance_path, "traceability.sqlite")),
-        DATABASE_BACKEND=os.environ.get("ALIMENTA_DATABASE_BACKEND", "sqlserver").lower(),
+        DATABASE=os.path.join(app.instance_path, "traceability.sqlite"),
+        DATABASE_BACKEND="sqlserver",
+        APP_MODE=os.environ.get("ALIMENTA_MODE", "real").strip().lower(),
         SQLSERVER_DRIVER=os.environ.get("ALIMENTA_SQLSERVER_DRIVER", "ODBC Driver 18 for SQL Server"),
         SQLSERVER_SERVER=os.environ.get("ALIMENTA_SQLSERVER_SERVER", r".\SQLEXPRESS"),
-        SQLSERVER_DATABASE=os.environ.get("ALIMENTA_SQLSERVER_DATABASE", "PROYECTO_FINAL"),
-        SECRET_KEY=os.environ.get("ALIMENTA_SECRET_KEY", "local-demo-key-change-before-deployment"),
+        SQLSERVER_DATABASE="PROYECTO_FINAL",
+        SECRET_KEY=os.environ.get("ALIMENTA_SECRET_KEY") or secrets.token_urlsafe(32),
         JSON_SORT_KEYS=False,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("ALIMENTA_COOKIE_SECURE", "").lower() == "true",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
-        MAX_CONTENT_LENGTH=64 * 1024,
     )
     if test_config:
         app.config.update(test_config)
         if test_config.get("TESTING") and "DATABASE_BACKEND" not in test_config:
             app.config["DATABASE_BACKEND"] = "sqlite"
-    if app.config["DATABASE_BACKEND"] not in {"sqlite", "sqlserver"}:
-        raise ValueError("ALIMENTA_DATABASE_BACKEND debe ser 'sqlite' o 'sqlserver'.")
+    if app.config["APP_MODE"] not in {"demo", "real"}:
+        raise RuntimeError("ALIMENTA_MODE debe ser 'demo' o 'real'.")
     if app.config["DATABASE_BACKEND"] == "sqlite":
         initialize_database(app)
-    app.extensions["alimenta_schema_lock"] = threading.Lock()
     app.extensions["alimenta_sqlserver_schema_ready"] = False
     app.teardown_appcontext(close_db)
 
     @app.before_request
-    def load_authenticated_user() -> Any:
-        user_id = session.get("user_id")
-        g.user = None
-        if user_id is not None:
-            row = get_db().execute(
-                """SELECT IdUsuario, Usuario, Nombre, Rol, IdOrganizacion
-                   FROM Usuarios WHERE IdUsuario = ? AND Activo = 1""",
-                (user_id,),
-            ).fetchone()
-            if row is None:
-                session.clear()
-            else:
-                g.user = dict(row)
+    def load_session_user() -> Any:
+        session.setdefault("csrf_token", secrets.token_urlsafe(32))
+        session.permanent = True
+        if app.config["APP_MODE"] == "demo":
+            role = session.get("demo_role", "admin")
+            if role not in ROLE_IDS:
+                role = "admin"
+            session["demo_role"] = role
+            organization_id = session.get("demo_organization_id") if role == "representative" else None
+            g.user = {
+                "IdUsuario": None,
+                "Usuario": ROLE_LABELS[role],
+                "Nombre": ROLE_LABELS[role],
+                "Rol": role,
+                "IdOrganizacion": organization_id,
+            }
+        else:
+            g.user = None
+            user_id = session.get("user_id")
+            if user_id is not None:
+                user = get_db().execute(
+                    """SELECT IdUsuario, Usuario, Nombre, Rol, IdOrganizacion
+                       FROM Usuarios WHERE IdUsuario = ? AND Activo = 1""",
+                    (user_id,),
+                ).fetchone()
+                if user is None:
+                    session.pop("user_id", None)
+                else:
+                    g.user = dict(user)
 
-        if (
-            request.method not in {"GET", "HEAD", "OPTIONS"}
-            and request.path != "/api/auth/login"
-            and g.user is not None
-        ):
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
             expected_token = session.get("csrf_token", "")
             supplied_token = request.headers.get("X-CSRF-Token", "")
             if not expected_token or not hmac.compare_digest(expected_token, supplied_token):
@@ -640,37 +550,29 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             code="METHOD_NOT_ALLOWED",
         ), 405
 
-    @app.errorhandler(413)
-    def request_too_large(_error: Any) -> Any:
+    @app.get("/api/auth/me")
+    def current_session() -> Any:
         return jsonify(
-            error="La solicitud supera el límite de 64 KB. Reduce los datos enviados e inténtalo de nuevo.",
-            code="REQUEST_TOO_LARGE",
-        ), 413
-
-    @app.get("/api/health")
-    def health() -> Any:
-        return jsonify(status="ok", service="alimenta-api")
+            mode=app.config["APP_MODE"],
+            user=public_user(g.user) if g.user else None,
+            csrf_token=session.get("csrf_token"),
+        )
 
     @app.post("/api/auth/login")
     def login() -> Any:
+        if app.config["APP_MODE"] != "real":
+            return jsonify(
+                error="El inicio de sesión no está habilitado en modo demo.",
+                code="MODE_DISABLED",
+            ), 404
         payload = json_body()
-        username = payload.get("username")
+        username = required_text(payload.get("username"), "El usuario", 32)
         password = payload.get("password")
-        if not isinstance(username, str) or not isinstance(password, str):
-            return jsonify(
-                error="Escribe tu usuario y contraseña.",
-                code="LOGIN_FIELDS_REQUIRED",
-            ), 400
-        if len(username) > 32 or len(password) > 128:
-            return jsonify(
-                error="Usuario o contraseña incorrectos.",
-                code="INVALID_CREDENTIALS",
-            ), 401
-
+        validate_password(password)
         user = get_db().execute(
             """SELECT IdUsuario, Usuario, Nombre, PasswordHash, Rol, IdOrganizacion
                FROM Usuarios WHERE Usuario = ? AND Activo = 1""",
-            (username.strip(),),
+            (username,),
         ).fetchone()
         if user is None or not check_password_hash(user["PasswordHash"], password):
             return jsonify(
@@ -682,38 +584,79 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         session["user_id"] = user["IdUsuario"]
         session["csrf_token"] = secrets.token_urlsafe(32)
         session.permanent = True
+        g.user = dict(user)
         return jsonify(
-            user=public_user(dict(user)),
+            user=public_user(g.user),
             csrf_token=session["csrf_token"],
         )
 
-    @app.get("/api/auth/me")
-    @require_role("admin", "warehouse", "representative")
-    def current_session() -> Any:
-        return jsonify(
-            user=public_user(g.user),
-            csrf_token=session.get("csrf_token"),
-        )
-
     @app.post("/api/auth/logout")
-    @require_role("admin", "warehouse", "representative")
     def logout() -> Any:
+        if app.config["APP_MODE"] != "real":
+            return jsonify(
+                error="El cierre de sesión no está habilitado en modo demo.",
+                code="MODE_DISABLED",
+            ), 404
         session.clear()
-        return jsonify(message="Sesión cerrada.")
+        session["csrf_token"] = secrets.token_urlsafe(32)
+        session.permanent = True
+        g.user = None
+        return jsonify(message="Sesión cerrada.", csrf_token=session["csrf_token"])
+
+    @app.post("/api/auth/role")
+    def change_demo_role() -> Any:
+        if app.config["APP_MODE"] != "demo":
+            return jsonify(
+                error="El cambio de rol solo está disponible en modo demo.",
+                code="MODE_DISABLED",
+            ), 403
+        payload = json_body()
+        role = payload.get("role")
+        if not isinstance(role, str) or role not in ROLE_IDS:
+            raise ValueError("Selecciona un rol definido por el sistema.")
+        organization_id = None
+        if role == "representative":
+            organization_id = positive_integer(payload.get("organization_id"), "La organización")
+            if get_db().execute(
+                "SELECT 1 FROM Organizaciones WHERE IdOrganizacion = ?", (organization_id,)
+            ).fetchone() is None:
+                raise ValueError("La organización seleccionada no existe.")
+        session["demo_role"] = role
+        session["demo_organization_id"] = organization_id
+        g.user = {
+            "IdUsuario": None,
+            "Usuario": ROLE_LABELS[role],
+            "Nombre": ROLE_LABELS[role],
+            "Rol": role,
+            "IdOrganizacion": organization_id,
+        }
+        return jsonify(user=public_user(g.user))
 
     @app.get("/api/catalogs")
     @require_role("warehouse", "representative", "admin")
     def catalogs() -> Any:
         connection = get_db()
         if g.user["Rol"] == "representative":
-            organization = connection.execute(
-                "SELECT IdOrganizacion AS id, Nombre AS name, Zona AS zone FROM Organizaciones WHERE IdOrganizacion = ?",
-                (g.user["IdOrganizacion"],),
+            organizations_query = (
+                "SELECT IdOrganizacion AS id, Nombre AS name, Zona AS zone "
+                "FROM Organizaciones WHERE IdOrganizacion = ? ORDER BY Nombre"
+                if app.config["APP_MODE"] == "real"
+                else "SELECT IdOrganizacion AS id, Nombre AS name, Zona AS zone "
+                "FROM Organizaciones ORDER BY Nombre"
+            )
+            organization_parameters = (
+                (g.user["IdOrganizacion"],)
+                if app.config["APP_MODE"] == "real"
+                else ()
+            )
+            organizations = connection.execute(
+                organizations_query,
+                organization_parameters,
             ).fetchall()
             return jsonify(
                 foods=[dict(row) for row in connection.execute("SELECT IdAlimento AS id, Nombre AS name, Unidad AS unit FROM Alimentos ORDER BY Nombre")],
                 donors=[],
-                organizations=[dict(row) for row in organization],
+                organizations=[dict(row) for row in organizations],
             )
         return jsonify(
             foods=[dict(row) for row in connection.execute("SELECT IdAlimento AS id, Nombre AS name, Unidad AS unit FROM Alimentos ORDER BY Nombre")],
@@ -737,10 +680,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def create_user() -> Any:
         payload = json_body()
         username = required_text(payload.get("username"), "El usuario", 32)
-        if not re.fullmatch(r"[A-Za-z0-9._-]{3,32}", username):
-            raise ValueError(
-                "El usuario debe tener entre 3 y 32 caracteres y solo puede incluir letras, números, punto, guion y guion bajo."
-            )
         name = required_text(payload.get("name"), "El nombre", 100)
         password = payload.get("password")
         validate_password(password)
@@ -792,11 +731,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         parameters: tuple[Any, ...] = ()
         is_representative = g.user["Rol"] == "representative"
         sqlserver = uses_sql_server()
-        days_until_expiration = "DATEADD(day, 7, ?)" if sqlserver else "date(?, '+7 day')"
-        top_six = "TOP (6) " if sqlserver else ""
-        top_eight = "TOP (8) " if sqlserver else ""
-        limit_six = "" if sqlserver else " LIMIT 6"
-        limit_eight = "" if sqlserver else " LIMIT 8"
+        include_all = request.args.get("full") == "1"
+        top_six = "TOP (6) " if sqlserver and not include_all else ""
+        top_eight = "TOP (8) " if sqlserver and not include_all else ""
+        limit_six = "" if sqlserver or include_all else " LIMIT 6"
+        limit_eight = "" if sqlserver or include_all else " LIMIT 8"
         if is_representative:
             rep_filter = " AND s.IdOrganizacion = ?"
             parameters = (g.user["IdOrganizacion"],)
@@ -804,10 +743,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         stats = connection.execute(
             f"""SELECT
                 COALESCE(SUM(CASE WHEN Caducidad >= ? THEN Existencia ELSE 0 END), 0) AS available_units,
-                COALESCE(SUM(CASE WHEN Caducidad >= ? AND Existencia > 0 THEN 1 ELSE 0 END), 0) AS available_lots,
-                COALESCE(SUM(CASE WHEN Caducidad BETWEEN ? AND {days_until_expiration} AND Existencia > 0 THEN 1 ELSE 0 END), 0) AS expiring_soon
+                COALESCE(SUM(CASE WHEN Caducidad >= ? AND Existencia > 0 THEN 1 ELSE 0 END), 0) AS available_lots
                FROM Lotes""",
-            (today, today, today, today),
+            (today, today),
         ).fetchone()
         pending = connection.execute(
             "SELECT COUNT(*) FROM Solicitudes s WHERE s.Estado = 'Pendiente'" + rep_filter,
@@ -823,13 +761,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                       {expiration_projection} AS expiration,
                       l.Existencia AS quantity, a.Nombre AS food, a.Unidad AS unit, d.Nombre AS donor,
                       CASE WHEN l.Caducidad < ? THEN 'expired'
-                           WHEN l.Caducidad <= {days_until_expiration} THEN 'soon'
                            ELSE 'available' END AS expiration_status
                FROM Lotes l JOIN Alimentos a ON a.IdAlimento = l.IdAlimento
                JOIN Donantes d ON d.IdDonante = l.IdDonante
                WHERE l.Existencia > 0
                ORDER BY l.Caducidad ASC, l.IdLote ASC{limit_six}""",
-            (today, today),
+            (today,),
         ).fetchall()
         requests = connection.execute(
             f"""SELECT {top_six}s.IdSolicitud AS id, s.Folio AS folio,
@@ -868,7 +805,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 "available_units": 0 if is_representative else stats["available_units"],
                 "available_lots": 0 if is_representative else stats["available_lots"],
                 "pending_requests": pending,
-                "expiring_soon": 0 if is_representative else stats["expiring_soon"],
             },
             lots=[dict(row) for row in lots],
             requests=[dict(row) for row in requests],
@@ -888,6 +824,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         data = dashboard().get_json()
         return jsonify(requests=data["requests"])
 
+    @app.get("/api/movements")
+    @require_role("warehouse", "representative", "admin")
+    def list_movements() -> Any:
+        data = dashboard().get_json()
+        return jsonify(movements=data["movements"])
+
     @app.post("/api/lots")
     @require_role("warehouse", "admin")
     def receive_lot() -> Any:
@@ -897,12 +839,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         quantity = positive_integer(payload.get("quantity"), "La cantidad", maximum=MAX_QUANTITY)
         received = valid_date(payload.get("received"), "La fecha de recepción")
         expiration = valid_date(payload.get("expiration"), "La fecha de caducidad")
-        if received > date.today().isoformat():
-            raise ValueError("La fecha de recepción no puede ser futura.")
         if expiration < received:
             raise ValueError("La fecha de caducidad no puede ser anterior a la fecha de recepción.")
-        if expiration < date.today().isoformat():
-            raise ValueError("No se puede registrar un lote de alimento que ya caducó.")
         connection = get_db()
         if connection.execute(
             "SELECT 1 FROM Donantes WHERE IdDonante = ?", (donor_id,)
@@ -954,10 +892,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         items = payload.get("items")
         if not isinstance(items, list) or not items:
             raise ValueError("Agrega al menos un alimento a la solicitud.")
-        if len(items) > MAX_REQUEST_ITEMS:
-            raise ValueError(f"Una solicitud admite como máximo {MAX_REQUEST_ITEMS} renglones.")
         clean_items: list[tuple[int, int]] = []
-        seen_foods: set[int] = set()
         for item in items:
             if not isinstance(item, dict):
                 return jsonify(
@@ -966,12 +901,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 ), 400
             food_id = positive_integer(item.get("food_id"), "El alimento", maximum=2_147_483_647)
             quantity = positive_integer(item.get("quantity"), "La cantidad", maximum=MAX_QUANTITY)
-            if food_id in seen_foods:
-                return jsonify(
-                    error="No repitas un alimento. Combina las cantidades en un solo renglón antes de enviar la solicitud.",
-                    code="DUPLICATE_REQUEST_FOOD",
-                ), 400
-            seen_foods.add(food_id)
             clean_items.append((food_id, quantity))
 
         if g.user["Rol"] == "representative":
@@ -988,7 +917,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         try:
             if uses_sql_server():
                 connection.commit()
-                connection.execute("BEGIN TRANSACTION")
             else:
                 connection.execute("BEGIN IMMEDIATE")
             unknown_food = next(
@@ -1003,26 +931,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     code="FOOD_NOT_FOUND",
                 ), 400
             if uses_sql_server():
-                request_id = next_sqlserver_id(connection, "Solicitudes", "IdSolicitud")
-                first_detail_id = next_sqlserver_id(connection, "DetalleSolicitudes", "IdDetalle")
-                for index, (food_id, quantity) in enumerate(clean_items):
-                    connection.execute(
-                        "EXEC dbo.Sp_RegistrarSolicitud ?, ?, ?, ?, ?, ?",
-                        (
-                            request_id,
-                            organization_id,
-                            date.today(),
-                            first_detail_id + index,
-                            food_id,
-                            quantity,
-                        ),
-                    )
-                folio = connection.execute(
-                    "SELECT Folio FROM dbo.Solicitudes WHERE IdSolicitud = ?", (request_id,)
-                ).fetchone()[0]
+                request_id, folio = register_sqlserver_request(
+                    connection, organization_id, date.today(), clean_items
+                )
             else:
-                connection.execute("UPDATE SecuenciaFolios SET UltimoFolio = UltimoFolio + 1 WHERE Id = 1")
-                folio = connection.execute("SELECT UltimoFolio FROM SecuenciaFolios WHERE Id = 1").fetchone()[0]
+                last_folio = connection.execute("SELECT MAX(Folio) FROM Solicitudes").fetchone()[0]
+                folio = 1000 if last_folio is None or last_folio >= 9990 else last_folio + 10
                 cursor = connection.execute(
                     "INSERT INTO Solicitudes(Folio, IdOrganizacion, Fecha, Estado) VALUES (?, ?, ?, 'Pendiente')",
                     (folio, organization_id, date.today().isoformat()),
@@ -1057,7 +971,36 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 error="No se pudo guardar la solicitud mediante el procedimiento SQL. Verifica los datos e inténtalo de nuevo.",
                 code="REQUEST_PROCEDURE_ERROR",
             ), 500
-        return jsonify(id=request_id, folio=folio, message="Solicitud registrada."), 201
+        request_table = "dbo.Solicitudes" if uses_sql_server() else "Solicitudes"
+        try:
+            saved_request = connection.execute(
+                f"""SELECT IdSolicitud AS id, Folio AS folio, IdOrganizacion AS organization_id
+                    FROM {request_table}
+                    WHERE IdSolicitud = ? AND Folio = ? AND IdOrganizacion = ?""",
+                (request_id, folio, organization_id),
+            ).fetchone()
+        except DB_ERRORS:
+            current_app.logger.exception("No se pudo verificar la solicitud después de guardarla")
+            return jsonify(
+                error="No se pudo confirmar que la solicitud quedó guardada. Revisa el historial antes de volver a intentarlo.",
+                code="REQUEST_PERSISTENCE_CHECK_FAILED",
+            ), 500
+        if saved_request is None:
+            current_app.logger.error(
+                "La solicitud no existe después del commit (IdSolicitud=%s, Folio=%s)",
+                request_id,
+                folio,
+            )
+            return jsonify(
+                error="La solicitud no quedó guardada después de la transacción. Actualiza el historial antes de volver a intentarlo.",
+                code="REQUEST_NOT_PERSISTED",
+            ), 500
+        return jsonify(
+            id=saved_request["id"],
+            folio=saved_request["folio"],
+            organization_id=saved_request["organization_id"],
+            message="Solicitud registrada.",
+        ), 201
 
     @app.post("/api/requests/<int:request_id>/fulfill")
     @require_role("warehouse", "admin")
@@ -1069,7 +1012,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             procedure_started = False
             try:
                 connection.commit()
-                connection.execute("BEGIN TRANSACTION")
                 procedure_started = True
                 connection.execute("EXEC dbo.Sp_SurtirSolicitud ?", (request_id,))
                 output_rows = connection.execute(
@@ -1334,8 +1276,6 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             elif resource == "donors":
                 name = required_text(payload.get("name"), "El nombre del donante", 100)
                 email = required_text(payload.get("email"), "El correo del donante", 150)
-                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-                    raise ValueError("Escribe un correo electrónico válido para el donante.")
                 if uses_sql_server():
                     entry_id = next_sqlserver_id(connection, "Donantes", "IdDonante")
                     connection.execute(
@@ -1456,20 +1396,8 @@ def required_text(value: Any, field: str, maximum: int) -> str:
 
 
 def validate_password(password: Any) -> None:
-    if not isinstance(password, str):
+    if not isinstance(password, str) or not password:
         raise ValueError("La contraseña es obligatoria.")
-    if len(password) < 12:
-        raise ValueError("La contraseña debe tener al menos 12 caracteres.")
-    if len(password) > 128:
-        raise ValueError("La contraseña no puede superar 128 caracteres.")
-    if not re.search(r"[a-z]", password):
-        raise ValueError("La contraseña debe incluir al menos una letra minúscula.")
-    if not re.search(r"[A-Z]", password):
-        raise ValueError("La contraseña debe incluir al menos una letra mayúscula.")
-    if not re.search(r"\d", password):
-        raise ValueError("La contraseña debe incluir al menos un número.")
-    if not re.search(r"[^A-Za-z0-9]", password):
-        raise ValueError("La contraseña debe incluir al menos un símbolo.")
 
 
 def public_user(user: dict[str, Any]) -> dict[str, Any]:

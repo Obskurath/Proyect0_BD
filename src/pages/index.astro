@@ -4,22 +4,23 @@ import '../styles/global.css';
 ---
 
 <Layout>
-	<section class="login-screen" data-login-screen aria-labelledby="login-title">
+	<section class="login-screen" data-login-screen hidden>
 		<div class="login-card">
-			<a class="brand login-brand" href="/" aria-label="Alimenta">
-				<span class="brand-mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16 26V13m0 7c-5.3 0-8-3.1-8-8 5.2 0 8 2.7 8 8Zm0-4c0-5.2 3.1-8 8-8 0 5.2-2.7 8-8 8Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path><path d="M11 26h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path></svg></span>
+			<a class="login-brand" href="/" aria-label="Alimenta, inicio">
+				<span class="brand-mark">
+					<svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M16 26V13m0 7c-5.3 0-8-3.1-8-8 5.2 0 8 2.7 8 8Zm0-4c0-5.2 3.1-8 8-8 0 5.2-2.7 8-8 8Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path><path d="M11 26h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path></svg>
+				</span>
 				<span class="brand-copy"><strong>alimenta</strong><small>Banco de alimentos</small></span>
 			</a>
-			<div class="login-eyebrow"><span class="eyebrow-line"></span> SISTEMA DE TRAZABILIDAD</div>
-			<h1 id="login-title">Qué bueno tenerte<br />de vuelta.</h1>
-			<p class="login-intro">Inicia sesión con tu cuenta asignada para continuar.</p>
+			<span class="login-eyebrow">ACCESO AL SISTEMA</span>
+			<h1>Iniciar sesión</h1>
+			<p class="login-intro">Ingresa con la cuenta que te asignó el administrador.</p>
 			<form class="login-form" data-login-form novalidate>
-				<label class="form-field">Usuario<input name="username" type="text" minlength="3" maxlength="32" autocomplete="username" placeholder="Tu usuario" required /></label>
-				<label class="form-field">Contraseña<input name="password" type="password" maxlength="128" autocomplete="current-password" placeholder="Tu contraseña" required /></label>
-				<button class="button button-primary login-submit" type="submit">Iniciar sesión <span>→</span></button>
+				<label class="form-field">Usuario<input name="username" type="text" maxlength="32" autocomplete="username" required /></label>
+				<label class="form-field">Contraseña<input name="password" type="password" autocomplete="current-password" required /></label>
+				<p class="login-error" data-login-error role="alert" hidden></p>
+				<button class="button button-primary" type="submit">Entrar</button>
 			</form>
-			<div class="login-role-note"><strong>Acceso según tu perfil</strong><span>Administrador: catálogos y usuarios</span><span>Almacenista: inventario y salidas</span><span>Representante: solicitudes de su organización</span></div>
-			<p class="login-help">¿Necesitas una cuenta? Solicítala al administrador del sistema.</p>
 		</div>
 	</section>
 
@@ -79,14 +80,13 @@ import '../styles/global.css';
 				</div>
 				<div class="topbar-context"><span class="breadcrumb-muted">Banco de alimentos</span><span class="breadcrumb-separator">/</span><span>Panel de control</span></div>
 				<div class="topbar-actions">
-					<div class="demo-pill"><span class="demo-dot"></span> SESIÓN ACTIVA</div>
+					<div class="demo-pill" data-demo-only hidden><span class="demo-dot"></span> MODO DE PRUEBA</div>
 					<div class="role-control">
 						<div class="role-avatar" id="role-avatar">A</div>
 						<div class="role-copy"><span id="user-name">Usuario</span><strong id="role-name">Rol</strong></div>
 						<button class="user-admin-action" type="button" data-open-users hidden>Usuarios</button>
-						<button class="role-switch" type="button" data-logout aria-label="Cerrar sesión" title="Cerrar sesión">
-							<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
-						</button>
+						<button class="role-switch" type="button" data-change-role data-demo-only hidden>Cambiar rol</button>
+						<button class="user-admin-action" type="button" data-logout hidden>Cerrar sesión</button>
 					</div>
 				</div>
 			</header>
@@ -99,7 +99,7 @@ import '../styles/global.css';
 
 				<section class="welcome-row">
 					<div>
-						<div class="eyebrow"><span class="eyebrow-line"></span> MIÉRCOLES, <span data-today>3 DIC 2026</span></div>
+						<div class="eyebrow"><span class="eyebrow-line"></span> <span data-weekday></span> <span data-today></span></div>
 						<h1>Buenos días, <span id="greeting-name">equipo</span> <span class="wave">✳</span></h1>
 						<p class="welcome-subtitle">Cada alimento cuenta. Aquí tienes el pulso de tu operación.</p>
 					</div>
@@ -133,18 +133,13 @@ import '../styles/global.css';
 						<div class="stat-value"><span id="stat-pending">—</span><small>por surtir</small></div>
 						<div class="stat-foot"><span class="stat-dot amber"></span><span>Esperando atención</span></div>
 					</article>
-					<article class="stat-card" data-role-groups="admin,warehouse" hidden>
-						<div class="stat-top"><span class="stat-label">Por vencer pronto</span><span class="stat-icon icon-lilac"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"></circle><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg></span></div>
-						<div class="stat-value"><span id="stat-expiring">—</span><small>lotes · 7 días</small></div>
-						<div class="stat-foot"><span class="stat-dot violet"></span><span>Revisa fechas de caducidad</span></div>
-					</article>
 				</section>
 
 				<section class="dashboard-grid">
 					<article class="panel inventory-panel" id="inventario" data-role-groups="admin,warehouse" hidden>
 						<div class="panel-heading">
 							<div><div class="section-kicker">CONTROL DE EXISTENCIAS</div><h2>Inventario por lote</h2><p>Alimentos organizados por su próxima fecha de caducidad.</p></div>
-							<button class="text-action" type="button" data-scroll="inventario">Ver inventario <span>→</span></button>
+							<button class="text-action" type="button" data-open-lots aria-haspopup="dialog">Ver inventario <span>→</span></button>
 						</div>
 						<div class="table-wrap">
 							<table>
@@ -166,7 +161,7 @@ import '../styles/global.css';
 					<article class="panel requests-panel" id="solicitudes">
 						<div class="panel-heading">
 							<div><div class="section-kicker">ATENCIÓN A ORGANIZACIONES</div><h2>Solicitudes recientes</h2><p>Da seguimiento a cada pedido de alimentos.</p></div>
-							<button class="text-action" type="button" data-scroll="solicitudes">Ver solicitudes <span>→</span></button>
+							<button class="text-action" type="button" data-open-requests aria-haspopup="dialog">Ver solicitudes <span>→</span></button>
 						</div>
 						<div class="table-wrap">
 							<table>
@@ -182,7 +177,7 @@ import '../styles/global.css';
 							<span class="round-icon"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.5M4 4v4.5h4.5M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg></span>
 						</div>
 						<div class="activity-list" id="activity-list"><div class="empty-inline">Cargando movimientos…</div></div>
-						<button class="activity-footer" type="button" data-scroll="trazabilidad">Consultar trazabilidad completa <span>→</span></button>
+						<button class="activity-footer" type="button" data-open-movements aria-haspopup="dialog">Consultar trazabilidad completa <span>→</span></button>
 					</article>
 				</section>
 				<footer class="page-footer"><span>Hecho con cuidado, para que nada se desperdicie.</span><span>Alimenta <i>·</i> Sistema de trazabilidad</span></footer>
@@ -209,7 +204,7 @@ import '../styles/global.css';
 		<form class="dialog-form" data-request-form novalidate>
 			<div class="dialog-header"><div><span class="dialog-kicker">APOYO A LA COMUNIDAD</span><h2>Nueva solicitud</h2><p>Indica la organización y los alimentos que necesita.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
 			<div class="form-grid">
-				<label class="form-field full-field">Organización<select name="organization_id" required data-organization-options></select></label>
+				<label class="form-field full-field">Organización<select name="organization_id" required data-organization-options></select><small class="form-hint" data-organization-hint hidden></small></label>
 				<div class="request-lines full-field" data-request-lines></div>
 				<button class="add-line" type="button" data-add-line>＋ Añadir otro alimento</button>
 			</div>
@@ -225,7 +220,7 @@ import '../styles/global.css';
 				<label class="form-field full-field">Tipo de registro<select name="resource" data-catalog-resource><option value="foods">Alimento</option><option value="donors">Donante</option><option value="organizations">Organización</option></select></label>
 				<label class="form-field full-field">Nombre<input name="name" type="text" maxlength="120" placeholder="Nombre del registro" required /></label>
 				<label class="form-field catalog-extra" data-catalog-extra="unit">Unidad de inventario<input name="unit" type="text" maxlength="15" placeholder="kg, pieza, caja…" /></label>
-				<label class="form-field catalog-extra" data-catalog-extra="email" hidden>Correo del donante<input name="email" type="email" maxlength="150" placeholder="donante@ejemplo.org" /></label>
+				<label class="form-field catalog-extra" data-catalog-extra="email" hidden>Correo del donante<input name="email" type="text" maxlength="150" placeholder="donante@ejemplo.org" /></label>
 				<label class="form-field catalog-extra" data-catalog-extra="zone" hidden>Zona de atención<input name="zone" type="text" maxlength="80" placeholder="Zona centro" /></label>
 			</div>
 			<div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog>Cancelar</button><button class="button button-primary" type="submit">Guardar registro <span>→</span></button></div>
@@ -237,15 +232,30 @@ import '../styles/global.css';
 			<div class="dialog-header"><div><span class="dialog-kicker">ADMINISTRACIÓN DE ACCESOS</span><h2>Usuarios y roles</h2><p>Crea cuentas con permisos asignados por el servidor.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
 			<form class="user-create-form" data-user-form novalidate>
 				<label class="form-field">Nombre completo<input name="name" type="text" maxlength="100" placeholder="Nombre de la persona" required /></label>
-				<label class="form-field">Nombre de usuario<input name="username" type="text" minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" autocomplete="off" placeholder="usuario.ejemplo" required /></label>
-				<label class="form-field">Contraseña inicial<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="Mínimo 12 caracteres" required /></label>
+				<label class="form-field">Nombre de usuario<input name="username" type="text" maxlength="32" autocomplete="off" required /></label>
+				<label class="form-field">Contraseña<input name="password" type="password" autocomplete="new-password" required /></label>
 				<label class="form-field">Rol<select name="role" required data-user-role><option value="warehouse">Almacenista</option><option value="representative">Representante</option><option value="admin">Administrador</option></select></label>
 				<label class="form-field" data-user-organization-field hidden>Organización<select name="organization_id" data-user-organization></select></label>
 				<button class="button button-primary" type="submit">Crear cuenta <span>→</span></button>
 			</form>
-			<div class="user-list-heading"><strong>Cuentas registradas</strong><span>El rol no se puede elegir desde el navegador.</span></div>
+			<div class="user-list-heading"><strong>Cuentas registradas</strong><span>Los permisos se validan en Flask.</span></div>
 			<div class="users-table-wrap"><table class="users-table"><thead><tr><th>USUARIO</th><th>NOMBRE</th><th>ROL</th><th>ORGANIZACIÓN</th></tr></thead><tbody data-users-body><tr><td colspan="4">Cargando usuarios…</td></tr></tbody></table></div>
 		</div>
+	</dialog>
+
+	<dialog class="app-dialog" data-role-dialog>
+		<form class="dialog-form" data-role-form novalidate>
+			<div class="dialog-header"><div><span class="dialog-kicker">MODO DE PRUEBA</span><h2>Cambiar rol</h2><p>Elige el perfil que quieres probar.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="form-grid">
+				<label class="form-field full-field">Rol<select name="role" required data-role-select>
+					<option value="admin">Administrador</option>
+					<option value="warehouse">Almacenista</option>
+					<option value="representative">Representante</option>
+				</select></label>
+				<label class="form-field full-field" data-role-organization-field hidden>Organización<select name="organization_id" data-role-organization></select></label>
+			</div>
+			<div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog>Cancelar</button><button class="button button-primary" type="submit">Aplicar rol</button></div>
+		</form>
 	</dialog>
 
 	<dialog class="app-dialog trace-dialog" data-trace-dialog>
@@ -253,6 +263,37 @@ import '../styles/global.css';
 			<div class="dialog-header"><div><span class="dialog-kicker">ORIGEN DEL ALIMENTO</span><h2>Trazabilidad</h2><p>Del lote donado hasta la organización beneficiaria.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
 			<div data-trace-content></div>
 			<div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog>Cerrar</button></div>
+		</div>
+	</dialog>
+
+	<dialog class="app-dialog full-list-dialog" data-lots-list-dialog aria-labelledby="lots-list-title">
+		<div class="dialog-form">
+			<div class="dialog-header"><div><span class="dialog-kicker">CONTROL DE EXISTENCIAS</span><h2 id="lots-list-title">Inventario completo</h2><p>Lotes disponibles ordenados por su próxima fecha de caducidad.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="table-wrap">
+				<table>
+					<thead><tr><th>ALIMENTO / LOTE</th><th>DONANTE</th><th>EXISTENCIA</th><th>CADUCIDAD</th><th>ESTADO</th></tr></thead>
+					<tbody data-full-lots-body><tr><td colspan="5"><div class="table-loading"><span class="spinner"></span> Cargando inventario…</div></td></tr></tbody>
+				</table>
+			</div>
+		</div>
+	</dialog>
+
+	<dialog class="app-dialog full-list-dialog" data-requests-list-dialog aria-labelledby="requests-list-title">
+		<div class="dialog-form">
+			<div class="dialog-header"><div><span class="dialog-kicker">ATENCIÓN A ORGANIZACIONES</span><h2 id="requests-list-title">Todas las solicitudes</h2><p>Consulta el historial completo de pedidos y su estado.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="table-wrap">
+				<table>
+					<thead><tr><th>FOLIO</th><th>ORGANIZACIÓN</th><th>FECHA</th><th>ARTÍCULOS</th><th>ESTADO</th><th></th></tr></thead>
+					<tbody data-full-requests-body><tr><td colspan="6"><div class="table-loading"><span class="spinner"></span> Cargando solicitudes…</div></td></tr></tbody>
+				</table>
+			</div>
+		</div>
+	</dialog>
+
+	<dialog class="app-dialog full-list-dialog" data-movements-list-dialog aria-labelledby="movements-list-title">
+		<div class="dialog-form">
+			<div class="dialog-header"><div><span class="dialog-kicker">HISTORIAL DE SALIDAS</span><h2 id="movements-list-title">Trazabilidad completa</h2><p>Selecciona una salida para consultar su origen, lote y organización.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="activity-list full-movement-list" data-full-movements-body><div class="empty-inline">Cargando movimientos…</div></div>
 		</div>
 	</dialog>
 

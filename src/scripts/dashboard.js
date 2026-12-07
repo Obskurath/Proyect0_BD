@@ -6,6 +6,7 @@ const roleDetails = {
 };
 let currentUser = null;
 let csrfToken = '';
+let appMode = 'real';
 let catalogs = { foods: [], donors: [], organizations: [] };
 let foodLineCount = 0;
 
@@ -59,18 +60,18 @@ function showError(error, title) {
 	const message = error instanceof Error ? error.message : String(error);
 	const code = error instanceof ApiError ? error.code : '';
 	const status = error instanceof ApiError ? error.status : 0;
+	if (status === 401 && appMode === 'real') {
+		showLoginScreen('Tu sesión terminó. Inicia sesión nuevamente.');
+		return;
+	}
 	const titles = {
 		INVALID_INPUT: 'Revisa los datos',
-		LOGIN_FIELDS_REQUIRED: 'Faltan datos de acceso',
-		INVALID_CREDENTIALS: 'No se pudo iniciar sesión',
-		AUTHENTICATION_REQUIRED: 'La sesión terminó',
 		CSRF_TOKEN_INVALID: 'La sesión necesita renovarse',
 		ROLE_FORBIDDEN: 'No tienes permiso para esta acción',
 		USER_ALREADY_EXISTS: 'El usuario ya existe',
 		DATABASE_CONSTRAINT: 'No se pudo guardar el registro',
 		DATABASE_ERROR: 'Error al guardar los datos',
 		INSUFFICIENT_STOCK: 'Inventario insuficiente',
-		DUPLICATE_REQUEST_FOOD: 'Hay alimentos repetidos',
 		REQUEST_ALREADY_FULFILLED: 'La solicitud ya fue atendida',
 		NETWORK_ERROR: 'No se pudo conectar con el servidor',
 	};
@@ -81,6 +82,15 @@ function showError(error, title) {
 	$('[data-error-message]').textContent = message;
 	if (!dialog.open) dialog.showModal();
 	$('[data-error-dismiss]').focus();
+}
+
+function showLoginScreen(message = '') {
+	currentUser = null;
+	$('[data-app-shell]').hidden = true;
+	$('[data-login-screen]').hidden = false;
+	$('[data-login-error]').textContent = message;
+	$('[data-login-error]').hidden = !message;
+	$('[data-login-form] [name="password"]').value = '';
 }
 
 function fieldErrorMessage(field) {
@@ -128,7 +138,7 @@ async function api(path, options = {}) {
 			credentials: 'include',
 			headers: {
 				'Content-Type': 'application/json',
-				...(method !== 'GET' && path !== '/auth/login' ? { 'X-CSRF-Token': csrfToken } : {}),
+				...(method !== 'GET' ? { 'X-CSRF-Token': csrfToken } : {}),
 				...options.headers,
 			},
 		});
@@ -137,7 +147,6 @@ async function api(path, options = {}) {
 	}
 
 	const result = await response.json().catch(() => ({}));
-	if (response.status === 401 && path !== '/auth/login') showLogin();
 	if (!response.ok) {
 		throw new ApiError(
 			result.error || `La solicitud no se completó (código ${response.status}). Revisa los datos y vuelve a intentarlo.`,
@@ -148,7 +157,7 @@ async function api(path, options = {}) {
 	return result;
 }
 
-function setAuthenticatedUser(user) {
+function setCurrentUser(user) {
 	currentUser = user;
 	const role = roleDetails[user.role];
 	$('#user-name').textContent = user.name;
@@ -162,19 +171,11 @@ function setAuthenticatedUser(user) {
 	$$('[data-role-groups]').forEach((element) => {
 		element.hidden = !element.dataset.roleGroups.split(',').includes(user.role);
 	});
-	$('[data-app-shell]').hidden = false;
-	$('[data-login-screen]').hidden = true;
+	$('[data-role-select]').value = user.role;
+	$('[data-role-organization]').value = String(user.organization_id || '');
+	$('[data-logout]').hidden = appMode === 'demo';
+	updateRoleOrganizationField();
 	if (user.role === 'admin') loadUsers();
-	loadDashboard();
-}
-
-function showLogin() {
-	currentUser = null;
-	csrfToken = '';
-	$$('dialog[open]').forEach((dialog) => dialog.close());
-	$('[data-app-shell]').hidden = true;
-	$('[data-login-screen]').hidden = false;
-	$('[data-login-form]').reset();
 }
 
 function fillOptions(select, items, labelFor, placeholder = 'Selecciona una opción') {
@@ -188,14 +189,28 @@ function updateCatalogOptions() {
 	fillOptions($('[data-donor-options]'), catalogs.donors, (item) => item.name);
 	const organizationSelect = $('[data-organization-options]');
 	fillOptions(organizationSelect, catalogs.organizations, (item) => `${item.name} · ${item.zone}`);
+	const organizationHint = $('[data-organization-hint]');
 	if (currentUser?.role === 'representative') {
 		organizationSelect.value = String(currentUser.organization_id);
 		organizationSelect.disabled = true;
+		const organization = catalogs.organizations.find(
+			(item) => Number(item.id) === Number(currentUser.organization_id),
+		);
+		organizationHint.textContent = organization
+			? `Se usará la organización asignada a tu perfil: ${organization.name}.`
+			: 'Tu perfil no tiene una organización disponible.';
+		organizationHint.hidden = false;
 	} else {
 		organizationSelect.disabled = false;
+		organizationHint.hidden = true;
 	}
 	const userOrganizationSelect = $('[data-user-organization]');
 	fillOptions(userOrganizationSelect, catalogs.organizations, (item) => `${item.name} · ${item.zone}`);
+	const roleOrganizationSelect = $('[data-role-organization]');
+	fillOptions(roleOrganizationSelect, catalogs.organizations, (item) => `${item.name} · ${item.zone}`);
+	if (currentUser?.role === 'representative') {
+		roleOrganizationSelect.value = String(currentUser.organization_id);
+	}
 	$$('[data-food-select]').forEach((select) => {
 		const previous = select.value;
 		fillOptions(select, catalogs.foods, (item) => `${item.name} (${item.unit})`);
@@ -217,35 +232,36 @@ function updateUserOrganizationField() {
 	$('[data-user-organization]').required = isRepresentative;
 }
 
+function updateRoleOrganizationField() {
+	const isRepresentative = $('[data-role-select]').value === 'representative';
+	$('[data-role-organization-field]').hidden = !isRepresentative;
+	$('[data-role-organization]').required = isRepresentative;
+}
+
 function stockStatus(lot) {
 	if (lot.expiration_status === 'expired') return ['Vencido', 'status-expired'];
-	if (lot.expiration_status === 'soon') return ['Por vencer', 'status-warning'];
 	return ['Vigente', 'status-ready'];
 }
 
-function renderLots(lots) {
-	const tbody = $('[data-lots-body]') || $('#lots-body');
+function renderLots(lots, tbody = $('#lots-body')) {
 	if (!lots.length) {
 		tbody.innerHTML = '<tr><td colspan="5"><div class="empty-inline">No hay lotes registrados todavía.</div></td></tr>';
 		return;
 	}
-	const accents = ['mint', '', 'orange', 'lilac'];
-	const produceIcons = { Arroz: '🌾', Frijol: '🫘', Pasta: '🍝', Avena: '🌿', Lentejas: '🫘', default: '🥫' };
-	tbody.innerHTML = lots.map((lot, index) => {
+	const lotIcon = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path><path d="M4 7v10l8 4 8-4V7m-8 4v10" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg>';
+	tbody.innerHTML = lots.map((lot) => {
 		const [status, statusClass] = stockStatus(lot);
-		const icon = produceIcons[lot.food] || produceIcons.default;
 		return `<tr>
-			<td><div class="food-cell"><span class="food-thumb ${accents[index % accents.length]}">${icon}</span><span class="food-copy"><strong>${escapeHtml(lot.food)}</strong><small>Lote #${escapeHtml(lot.id)} · Recibido ${formatDate(lot.received)}</small></span></div></td>
-			<td class="donor-cell">${escapeHtml(lot.donor)}</td>
-			<td class="quantity-cell">${numberFormatter.format(lot.quantity)}<small>${escapeHtml(lot.unit)}</small></td>
-			<td class="date-cell">${formatDate(lot.expiration)}</td>
-			<td><span class="status-badge ${statusClass}">${status}</span></td>
+			<td data-label="Alimento / lote"><div class="food-cell"><span class="food-thumb" aria-hidden="true">${lotIcon}</span><span class="food-copy"><strong>${escapeHtml(lot.food)}</strong><small>Lote #${escapeHtml(lot.id)} · Recibido ${formatDate(lot.received)}</small></span></div></td>
+			<td class="donor-cell" data-label="Donante">${escapeHtml(lot.donor)}</td>
+			<td class="quantity-cell" data-label="Existencia">${numberFormatter.format(lot.quantity)}<small>${escapeHtml(lot.unit)}</small></td>
+			<td class="date-cell" data-label="Caducidad">${formatDate(lot.expiration)}</td>
+			<td data-label="Estado"><span class="status-badge ${statusClass}">${status}</span></td>
 		</tr>`;
 	}).join('');
 }
 
-function renderRequests(requests) {
-	const tbody = $('#requests-body');
+function renderRequests(requests, tbody = $('#requests-body')) {
 	if (!requests.length) {
 		tbody.innerHTML = '<tr><td colspan="6"><div class="empty-inline">No hay solicitudes para mostrar.</div></td></tr>';
 		return;
@@ -256,12 +272,12 @@ function renderRequests(requests) {
 			? `<button class="row-action" type="button" data-fulfill="${request.id}">Surtir</button>`
 			: '';
 		return `<tr>
-			<td class="request-folio">#${escapeHtml(request.folio)}</td>
-			<td><span class="org-cell"><span class="org-avatar">${escapeHtml(request.organization.slice(0, 1).toUpperCase())}</span>${escapeHtml(request.organization)}</span></td>
-			<td class="date-cell">${formatDate(request.date)}</td>
-			<td class="item-count">${numberFormatter.format(request.item_count)} ${request.item_count === 1 ? 'artículo' : 'artículos'}</td>
-			<td><span class="status-badge ${pending ? 'status-pending' : 'status-confirmed'}">${escapeHtml(request.status)}</span></td>
-			<td>${action}</td>
+			<td class="request-folio" data-label="Folio">#${escapeHtml(request.folio)}</td>
+			<td data-label="Organización"><span class="org-cell"><span class="org-avatar">${escapeHtml(request.organization.slice(0, 1).toUpperCase())}</span>${escapeHtml(request.organization)}</span></td>
+			<td class="date-cell" data-label="Fecha">${formatDate(request.date)}</td>
+			<td class="item-count" data-label="Alimentos">${numberFormatter.format(request.item_count)} ${request.item_count === 1 ? 'artículo' : 'artículos'}</td>
+			<td data-label="Estado"><span class="status-badge ${pending ? 'status-pending' : 'status-confirmed'}">${escapeHtml(request.status)}</span></td>
+			<td data-label="Acción">${action}</td>
 		</tr>`;
 	}).join('');
 }
@@ -283,13 +299,12 @@ function renderStock(items) {
 	$('#food-stock-total').textContent = `${numberFormatter.format(items.reduce((total, item) => total + item.quantity, 0))} en total`;
 }
 
-function renderActivity(movements) {
-	const container = $('#activity-list');
+function renderActivity(movements, container = $('#activity-list'), limit = 4) {
 	if (!movements.length) {
 		container.innerHTML = '<div class="empty-inline">Aún no hay salidas registradas.</div>';
 		return;
 	}
-	container.innerHTML = movements.slice(0, 4).map((movement) =>
+	container.innerHTML = movements.slice(0, limit).map((movement) =>
 		`<div class="activity-item">
 			<span class="activity-icon">↗</span>
 			<div class="activity-copy"><strong>${escapeHtml(movement.food)} → ${escapeHtml(movement.organization)}</strong><span>${formatDateTime(movement.date)} · Lote #${escapeHtml(movement.lot_id)}</span></div>
@@ -303,7 +318,6 @@ function renderDashboard(data) {
 	$('#stat-units').textContent = numberFormatter.format(data.stats.available_units);
 	$('#stat-lots').textContent = numberFormatter.format(data.stats.available_lots);
 	$('#stat-pending').textContent = numberFormatter.format(data.stats.pending_requests);
-	$('#stat-expiring').textContent = numberFormatter.format(data.stats.expiring_soon);
 	$('#nav-lot-count').textContent = numberFormatter.format(data.stats.available_lots);
 	renderLots(data.lots);
 	renderRequests(data.requests);
@@ -318,6 +332,53 @@ async function loadDashboard() {
 	} catch (error) {
 		showError(error);
 	}
+}
+
+async function loadFullLots() {
+	try {
+		const { lots } = await api('/lots?full=1');
+		renderLots(lots, $('[data-full-lots-body]'));
+	} catch (error) {
+		showError(error);
+	}
+}
+
+async function openFullLots() {
+	const tbody = $('[data-full-lots-body]');
+	tbody.innerHTML = '<tr><td colspan="5"><div class="table-loading"><span class="spinner"></span> Cargando inventario…</div></td></tr>';
+	openDialog($('[data-lots-list-dialog]'));
+	await loadFullLots();
+}
+
+async function loadFullRequests() {
+	try {
+		const { requests } = await api('/requests?full=1');
+		renderRequests(requests, $('[data-full-requests-body]'));
+	} catch (error) {
+		showError(error);
+	}
+}
+
+async function openFullRequests() {
+	const tbody = $('[data-full-requests-body]');
+	tbody.innerHTML = '<tr><td colspan="6"><div class="table-loading"><span class="spinner"></span> Cargando solicitudes…</div></td></tr>';
+	openDialog($('[data-requests-list-dialog]'));
+	await loadFullRequests();
+}
+
+async function loadFullMovements() {
+	try {
+		const { movements } = await api('/movements?full=1');
+		renderActivity(movements, $('[data-full-movements-body]'), movements.length);
+	} catch (error) {
+		showError(error);
+	}
+}
+
+async function openFullMovements() {
+	$('[data-full-movements-body]').innerHTML = '<div class="empty-inline">Cargando movimientos…</div>';
+	openDialog($('[data-movements-list-dialog]'));
+	await loadFullMovements();
 }
 
 async function loadUsers() {
@@ -339,14 +400,29 @@ async function loadUsers() {
 	}
 }
 
-async function openAuthenticatedSession() {
+async function initializeSession() {
+	let result;
 	try {
-		const result = await api('/auth/me');
-		csrfToken = result.csrf_token;
-		setAuthenticatedUser(result.user);
-		await loadCatalogs();
+		result = await api('/auth/me');
 	} catch (error) {
-		if (!(error instanceof ApiError) || error.code !== 'AUTHENTICATION_REQUIRED') showError(error);
+		showLoginScreen(error.message);
+		return;
+	}
+	csrfToken = result.csrf_token;
+	appMode = result.mode;
+	$$('[data-demo-only]').forEach((element) => { element.hidden = appMode !== 'demo'; });
+	if (!result.user) {
+		showLoginScreen();
+		return;
+	}
+	$('[data-login-screen]').hidden = true;
+	$('[data-app-shell]').hidden = false;
+	setCurrentUser(result.user);
+	try {
+		await loadCatalogs();
+		await loadDashboard();
+	} catch (error) {
+		showError(error);
 	}
 }
 
@@ -355,10 +431,6 @@ function openDialog(dialog) {
 }
 
 function addRequestLine() {
-	if ($$('[data-request-line]').length >= 20) {
-		showError('Una solicitud admite como máximo 20 alimentos distintos. Quita un alimento antes de agregar otro.', 'Límite de renglones alcanzado');
-		return;
-	}
 	const id = ++foodLineCount;
 	const line = document.createElement('div');
 	line.className = 'request-line';
@@ -370,20 +442,36 @@ function addRequestLine() {
 	fillOptions($('[data-food-select]', line), catalogs.foods, (item) => `${item.name} (${item.unit})`);
 }
 
-function openRequestDialog() {
-	$('[data-request-lines]').replaceChildren();
-	foodLineCount = 0;
-	addRequestLine();
-	openDialog($('[data-request-dialog]'));
-}
-
-async function loadCatalogs() {
+async function openRequestDialog() {
 	try {
-		catalogs = await api('/catalogs');
+		await loadCatalogs();
+		if (!catalogs.foods.length) {
+			throw new ApiError('No hay alimentos en el catálogo. Agrégalos antes de capturar una solicitud.', 'CATALOG_EMPTY');
+		}
+		if (!catalogs.organizations.length) {
+			throw new ApiError('No hay organizaciones disponibles para la solicitud.', 'CATALOG_EMPTY');
+		}
+		if (
+			currentUser.role === 'representative'
+			&& !catalogs.organizations.some(
+				(item) => Number(item.id) === Number(currentUser.organization_id),
+			)
+		) {
+			throw new ApiError('El perfil de representante no tiene una organización asignada disponible.', 'ORGANIZATION_NOT_ASSIGNED');
+		}
+		$('[data-request-lines]').replaceChildren();
+		foodLineCount = 0;
+		addRequestLine();
 		updateCatalogOptions();
+		openDialog($('[data-request-dialog]'));
 	} catch (error) {
 		showError(error);
 	}
+}
+
+async function loadCatalogs() {
+	catalogs = await api('/catalogs');
+	updateCatalogOptions();
 }
 
 function renderTrace(trace) {
@@ -398,11 +486,11 @@ function renderTrace(trace) {
 
 function setToday() {
 	const now = new Date();
+	$('[data-weekday]').textContent = `${new Intl.DateTimeFormat('es-MX', { weekday: 'long' }).format(now).toUpperCase()},`;
 	$('[data-today]').textContent = new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }).format(now).toUpperCase();
 	const inputDate = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 	$$('[data-today-value]').forEach((input) => {
 		input.value = inputDate;
-		input.max = inputDate;
 	});
 }
 
@@ -410,12 +498,31 @@ document.addEventListener('click', async (event) => {
 	const target = event.target instanceof Element ? event.target : null;
 	if (!target) return;
 
+	if (target.closest('[data-logout]')) {
+		const button = target.closest('[data-logout]');
+		button.disabled = true;
+		try {
+			const result = await api('/auth/logout', { method: 'POST', body: '{}' });
+			csrfToken = result.csrf_token;
+			$('[data-login-form]').reset();
+			showLoginScreen();
+			$('[data-login-form] [name="username"]').focus();
+		} catch (error) {
+			showError(error);
+		} finally {
+			button.disabled = false;
+		}
+	}
+
 	if (target.closest('[data-primary-action]')) {
 		if (currentUser.role === 'warehouse') openDialog($('[data-lot-dialog]'));
-		if (currentUser.role === 'representative') openRequestDialog();
+		if (currentUser.role === 'representative') await openRequestDialog();
 		if (currentUser.role === 'admin') openDialog($('[data-lot-dialog]'));
 	}
-	if (target.closest('[data-admin-request]')) openRequestDialog();
+	if (target.closest('[data-open-lots]')) await openFullLots();
+	if (target.closest('[data-open-requests]')) await openFullRequests();
+	if (target.closest('[data-open-movements]')) await openFullMovements();
+	if (target.closest('[data-admin-request]')) await openRequestDialog();
 	if (target.closest('[data-admin-catalog]')) {
 		$('[data-catalog-form]').reset();
 		updateCatalogFields();
@@ -428,13 +535,11 @@ document.addEventListener('click', async (event) => {
 		await loadUsers();
 		openDialog($('[data-users-dialog]'));
 	}
-	if (target.closest('[data-logout]')) {
-		try {
-			await api('/auth/logout', { method: 'POST', body: '{}' });
-		} catch (error) {
-			showError(error);
-		}
-		showLogin();
+	if (target.closest('[data-change-role]')) {
+		$('[data-role-select]').value = currentUser.role;
+		$('[data-role-organization]').value = String(currentUser.organization_id || '');
+		updateRoleOrganizationField();
+		openDialog($('[data-role-dialog]'));
 	}
 	if (target.closest('[data-refresh]')) {
 		await loadDashboard();
@@ -444,8 +549,6 @@ document.addEventListener('click', async (event) => {
 	if (target.closest('[data-close-dialog]')) target.closest('dialog').close();
 	if (target.closest('[data-add-line]')) addRequestLine();
 	if (target.closest('[data-remove-line]')) target.closest('[data-request-line]').remove();
-	if (target.closest('[data-scroll]')) document.getElementById(target.closest('[data-scroll]').dataset.scroll)?.scrollIntoView({ behavior: 'smooth' });
-
 	const fulfillButton = target.closest('[data-fulfill]');
 	if (fulfillButton) {
 		fulfillButton.disabled = true;
@@ -453,6 +556,8 @@ document.addEventListener('click', async (event) => {
 			const result = await api(`/requests/${fulfillButton.dataset.fulfill}/fulfill`, { method: 'POST', body: '{}' });
 			showToast(`Solicitud surtida. ${result.outputs.length} lote(s) asignado(s) por caducidad.`);
 			await loadDashboard();
+			if ($('[data-requests-list-dialog]').open) await loadFullRequests();
+			if ($('[data-movements-list-dialog]').open) await loadFullMovements();
 		} catch (error) {
 			showError(error);
 			fulfillButton.disabled = false;
@@ -470,6 +575,7 @@ document.addEventListener('click', async (event) => {
 	}
 });
 
+$('[data-role-select]').addEventListener('change', updateRoleOrganizationField);
 $('[data-login-form]').addEventListener('submit', async (event) => {
 	event.preventDefault();
 	const form = event.currentTarget;
@@ -477,15 +583,50 @@ $('[data-login-form]').addEventListener('submit', async (event) => {
 	const values = Object.fromEntries(new FormData(form));
 	const submit = $('button[type="submit"]', form);
 	submit.disabled = true;
+	$('[data-login-error]').hidden = true;
 	try {
 		const result = await api('/auth/login', {
 			method: 'POST',
 			body: JSON.stringify({ username: values.username.trim(), password: values.password }),
 		});
+		appMode = 'real';
 		csrfToken = result.csrf_token;
-		setAuthenticatedUser(result.user);
-		await loadCatalogs();
 		form.reset();
+		$('[data-login-screen]').hidden = true;
+		$('[data-app-shell]').hidden = false;
+		setCurrentUser(result.user);
+		await loadCatalogs();
+		await loadDashboard();
+	} catch (error) {
+		$('[data-login-error]').textContent = error.message;
+		$('[data-login-error]').hidden = false;
+		$('[data-login-form] [name="password"]').value = '';
+	} finally {
+		submit.disabled = false;
+	}
+});
+
+$('[data-role-form]').addEventListener('submit', async (event) => {
+	event.preventDefault();
+	const form = event.currentTarget;
+	if (!validateForm(form)) return;
+	const role = $('[data-role-select]').value;
+	const body = { role };
+	if (role === 'representative') {
+		body.organization_id = Number($('[data-role-organization]').value);
+	}
+	const submit = $('button[type="submit"]', form);
+	submit.disabled = true;
+	try {
+		const result = await api('/auth/role', {
+			method: 'POST',
+			body: JSON.stringify(body),
+		});
+		setCurrentUser(result.user);
+		$('[data-role-dialog]').close();
+		await loadCatalogs();
+		await loadDashboard();
+		showToast('El rol de prueba cambió correctamente.');
 	} catch (error) {
 		showError(error);
 	} finally {
@@ -533,18 +674,59 @@ $('[data-request-form]').addEventListener('submit', async (event) => {
 	const submit = $('button[type="submit"]', form);
 	submit.disabled = true;
 	try {
+		if (
+			currentUser.role === 'representative'
+			&& Number($('[data-organization-options]').value) !== Number(currentUser.organization_id)
+		) {
+			throw new ApiError('No se pudo determinar la organización asignada a tu perfil. Cambia o revisa el rol antes de continuar.', 'ORGANIZATION_NOT_ASSIGNED');
+		}
 		const body = { items };
 		if (currentUser.role === 'admin') {
 			body.organization_id = Number($('[data-organization-options]').value);
 		}
-		await api('/requests', {
+		const created = await api('/requests', {
 			method: 'POST',
 			body: JSON.stringify(body),
 		});
+		if (!created.id || !created.folio) {
+			throw new ApiError('El servidor no confirmó el folio de la solicitud.', 'REQUEST_CONFIRMATION_MISSING');
+		}
+		if (
+			currentUser.role === 'representative'
+			&& Number(created.organization_id) !== Number(currentUser.organization_id)
+		) {
+			throw new ApiError(
+				`El servidor guardó la solicitud ${created.folio} para una organización distinta a la asignada en esta sesión. No la vuelvas a capturar; revisa el rol y actualiza la página.`,
+				'REQUEST_ORGANIZATION_MISMATCH',
+			);
+		}
 		form.reset();
+		updateCatalogOptions();
 		$('[data-request-dialog]').close();
-		showToast('La solicitud quedó registrada con su folio.');
-		await loadDashboard();
+		let requests;
+		try {
+			({ requests } = await api('/requests?full=1'));
+		} catch (error) {
+			throw new ApiError(
+				`La solicitud ${created.folio} se registró, pero no se pudo verificar en el historial: ${error.message}`,
+				'REQUEST_VERIFICATION_FAILED',
+			);
+		}
+		if (!requests.some((request) => String(request.folio) === String(created.folio))) {
+			throw new ApiError(
+				`El servidor creó la solicitud ${created.folio}, pero el historial consultado no la devuelve. No la vuelvas a capturar para evitar duplicados. Actualiza la página; si persiste, hay una diferencia entre la base u organización usada al guardar y la usada al consultar.`,
+				'REQUEST_NOT_VISIBLE',
+			);
+		}
+		try {
+			renderDashboard(await api('/dashboard'));
+		} catch (error) {
+			throw new ApiError(
+				`La solicitud ${created.folio} está en el historial, pero no se pudo actualizar el panel: ${error.message}`,
+				'REQUEST_DASHBOARD_REFRESH_FAILED',
+			);
+		}
+		showToast(`La solicitud ${created.folio} quedó registrada.`);
 	} catch (error) {
 		showError(error);
 	} finally {
@@ -633,4 +815,5 @@ window.addEventListener('unhandledrejection', (event) => {
 setToday();
 updateCatalogFields();
 updateUserOrganizationField();
-openAuthenticatedSession();
+updateRoleOrganizationField();
+initializeSession();

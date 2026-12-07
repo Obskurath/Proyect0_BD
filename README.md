@@ -1,102 +1,122 @@
 # Alimenta · Sistema de trazabilidad
 
-Panel web de demostración para registrar donaciones, controlar inventario por lote, capturar solicitudes y rastrear cada salida hasta su donante.
+Aplicación Astro + Tailwind y Flask para el sistema descrito en `database/2.sql`.
+La base de datos de SQL Server es `PROYECTO_FINAL`; Flask no crea ni modifica su
+esquema, sus datos ni sus procedimientos al iniciar.
 
-## Tecnologías
+## Alcance
 
-- **Frontend:** Astro 7 y Tailwind CSS 4.
-- **Backend:** Flask con `pyodbc`, sesiones autenticadas, contraseñas con hash y protección CSRF.
-- **Base de datos predeterminada:** SQL Server, instancia `.\SQLEXPRESS`, base `PROYECTO_FINAL` creada por `2.sql` y autenticación de Windows.
-- El único script SQL del proyecto es [database/2.sql](./database/2.sql). En SQL Server crea las tablas originales, `Usuarios`, los procedimientos almacenados, roles, auditorías y datos de prueba. Flask asegura `Usuarios` si falta, pero no ejecuta `2.sql` ni modifica los procedimientos almacenados al iniciar.
+- Flask usa `Sp_RecibirLote`, `Sp_RegistrarSolicitud`, `Sp_SurtirSolicitud` y
+  `Sp_ConsultarOrigenSalida` con las firmas definidas en `2.sql`.
+- El resto de operaciones consulta o modifica únicamente las tablas de ese
+  script, con consultas parametrizadas.
+- El modo `real` (predeterminado) inicia sesión contra `Usuarios`, verifica el
+  hash de contraseña de Werkzeug y aplica el rol de esa cuenta en Flask.
+- El modo `demo` no pide credenciales y muestra **Cambiar rol**. Úsalo solo
+  localmente; no es autenticación real y opera contra la base configurada.
+- El modo demo no es una base aislada: los cambios que hagas se guardan en
+  `PROYECTO_FINAL`. Para probar operaciones de escritura, usa una copia de la
+  base y no la base con datos reales.
+- El modo se elige en el servidor con `ALIMENTA_MODE=real` o `ALIMENTA_MODE=demo`;
+  reinicia Flask después de cambiarlo. En modo real no aparece el selector.
+- Los permisos de la aplicación se aplican en Flask. La conexión SQL Server
+  usa la identidad Windows del proceso y no suplanta los usuarios SQL
+  `WITHOUT LOGIN` de `2.sql`.
+- La aplicación verifica que existan las tablas, procedimientos y secuencia
+  esperados y devuelve un error explícito si la base no coincide.
+- Las pruebas usan SQLite temporal, sin conectarse ni escribir en SQL Server.
+  Su muestra refleja los datos del script y el caso de aceptación: 7 unidades,
+  4 del lote 1 y 3 del lote 2.
 
-Flask invoca `Sp_RecibirLote`, `Sp_RegistrarSolicitud`, `Sp_SurtirSolicitud` y `Sp_ConsultarOrigenSalida` para sus operaciones correspondientes. Los catálogos y las cuentas web usan consultas parametrizadas porque `2.sql` no define procedimientos para administrarlos. Se agrega `Usuarios` para las cuentas web; las tablas originales conservan sus columnas y restricciones. Los roles de la aplicación no son los usuarios SQL `WITHOUT LOGIN` definidos en el script.
+## Preparar SQL Server
 
-> `2.sql` crea y cifra datos sensibles en SQL Server. Para ejecutarlo desde SSMS, habilita **SQLCMD Mode** y define la variable SQLCMD `MasterKeyPassword` con una contraseña privada y nueva. El script no incluye una contraseña real de llave maestra. Ejecútalo una sola vez en una base nueva: crea la base `PROYECTO_FINAL`, agrega datos de demostración y no es idempotente. Si la base ya existe, no vuelvas a ejecutar el archivo completo; Flask no actualizará los procedimientos almacenados automáticamente.
+Ejecuta `database/2.sql` una sola vez en SQL Server 2022, en una base nueva.
+En SSMS habilita **SQLCMD Mode** y define la variable SQLCMD `MasterKeyPassword`
+con una contraseña privada antes de ejecutar el script. Este archivo crea la
+base `PROYECTO_FINAL`, su esquema, roles, procedimientos, secuencia, auditorías,
+datos de prueba y cifrado AES-256. No vuelvas a ejecutar el script completo
+sobre una base ya creada.
 
-## Iniciar en Windows
+Por defecto, Flask conecta a `.\SQLEXPRESS` con autenticación integrada de
+Windows, base `PROYECTO_FINAL` y ODBC Driver 18. Puedes configurar el servidor y
+el driver con `ALIMENTA_SQLSERVER_SERVER` y `ALIMENTA_SQLSERVER_DRIVER`.
 
-### Inicio rápido (dependencias ya instaladas)
+## Ejecutar en Windows
 
-Abre dos terminales de PowerShell en la carpeta raíz `Proyect0_BD`.
-
-En la primera, inicia Flask:
+Desde la raíz del proyecto, prepara dependencias si hace falta:
 
 ```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r backend\requirements.txt
+bun install
+```
+
+Inicia Flask en una terminal:
+
+```powershell
+$env:ALIMENTA_MODE = 'real'
 .\.venv\Scripts\python.exe backend\app.py
 ```
 
-Flask se conecta a `.\SQLEXPRESS` con autenticación de Windows. Comprueba `http://127.0.0.1:5017/api/health`: debe mostrar `{"service":"alimenta-api","status":"ok"}`. **No uses el puerto 5000** si ahí te aparece `/login`; es otro servidor.
-
-En la segunda terminal, inicia Astro:
+Inicia Astro en otra:
 
 ```powershell
 bun run dev
 ```
 
-Abre `http://localhost:4321`. Astro se conecta por defecto con la API de Alimenta en el puerto `5017`. Para detener cada servidor, presiona `Ctrl+C` en su terminal. En la configuración predeterminada, los datos quedan en SQL Server, dentro de `PROYECTO_FINAL`.
+Abre `http://localhost:4321`. La API queda en `http://127.0.0.1:5017/api`.
+Instala Microsoft ODBC Driver 18 o 17 para SQL Server si aún no está disponible.
+En modo real, inicia sesión con la cuenta creada en **Usuarios**. Para probar
+los perfiles sin login, inicia Flask con `$env:ALIMENTA_MODE = 'demo'`.
+Las cuentas creadas en modo demo se conservan en `Usuarios` y sirven para
+iniciar sesión al volver a modo real, siempre que ambos modos usen la misma base.
+Si aún no hay administrador, inicia una vez en modo demo, crea la cuenta desde
+**Usuarios**, detén Flask y reinícialo con `ALIMENTA_MODE=real`.
 
-### Primera instalación
+Define `ALIMENTA_SECRET_KEY` con un valor privado y estable para conservar las
+sesiones tras reiniciar Flask. Sin esa variable se genera una clave temporal al
+iniciar el proceso. En producción, sirve la app por HTTPS y configura
+`ALIMENTA_COOKIE_SECURE=true`.
 
-Si todavía no configuraste las dependencias, desde la raíz del proyecto:
+## Probar y usar la aplicación
 
-1. Instala las dependencias del frontend y levanta Astro:
+Para entrar sin credenciales, detén Flask con `Ctrl+C` y reinícialo en modo
+demo:
 
-   ```powershell
-   bun install
-   bun run dev
-   ```
+```powershell
+$env:ALIMENTA_MODE = 'demo'
+.\.venv\Scripts\python.exe backend\app.py
+```
 
-   Abre `http://localhost:4321`.
+Actualiza `http://localhost:4321`. El modo demo inicia como Administrador.
+**Cambiar rol** permite probar los perfiles:
 
-2. En otra terminal, configura Flask y su controlador ODBC:
+- **Administrador:** administra catálogos y cuentas, registra lotes, crea
+  solicitudes para cualquier organización y puede surtirlas.
+- **Almacenista:** registra lotes, consulta inventario y surte solicitudes.
+- **Representante:** crea solicitudes y consulta el historial de su organización.
 
-   ```powershell
-   py -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   pip install -r backend\requirements.txt
-   python backend\app.py
-   ```
+Flujo sugerido: registra o revisa los catálogos, recibe lotes como
+Administrador/Almacenista, captura una solicitud como Representante y confírmala
+como Administrador/Almacenista. Después abre una salida en **Trazabilidad** para
+ver su lote y donante.
 
-   La API queda disponible en `http://127.0.0.1:5017/api`. Instala el controlador Microsoft ODBC Driver 18 o 17 para SQL Server si aún no está disponible en Windows.
+### Si olvidaste el usuario o la contraseña
 
-La conexión SQL Server se puede cambiar con `ALIMENTA_SQLSERVER_SERVER`, `ALIMENTA_SQLSERVER_DATABASE` y `ALIMENTA_SQLSERVER_DRIVER`. Valores predeterminados: `.\SQLEXPRESS`, `PROYECTO_FINAL` y `ODBC Driver 18 for SQL Server`. Para conservar SQLite en lugar de SQL Server, define `$env:ALIMENTA_DATABASE_BACKEND = 'sqlite'` antes de iniciar Flask.
+En modo demo, elige Administrador y abre **Usuarios**. Ahí puedes consultar los
+nombres de usuario; las contraseñas no se pueden recuperar porque se guardan
+como hash. Crea otra cuenta con rol Administrador y una contraseña nueva. Luego
+detén Flask, reinícialo con `ALIMENTA_MODE=real` y entra con esa cuenta. Ambos
+modos deben apuntar a la misma base `PROYECTO_FINAL`.
 
-La URL del backend se puede cambiar con `PUBLIC_API_URL` (por ejemplo, `http://127.0.0.1:5017/api`). El puerto de Flask se puede cambiar con `PORT`; si lo haces, actualiza `PUBLIC_API_URL` para que Astro apunte al mismo puerto.
+En modo real no puedes cambiarte el rol desde la página: cierra sesión e inicia
+con una cuenta del otro rol. El Administrador puede crear esas cuentas desde
+**Usuarios** y asignar una organización a cada Representante.
 
-## Probar la aplicación
-
-- Si la tabla web `Usuarios` está vacía, el sistema crea estas cuentas iniciales al conectarse:
-
-  | Usuario | Contraseña inicial | Rol |
-  | --- | --- | --- |
-  | `admin` | `AdminDemo2026!` | Administrador |
-  | `almacen` | `AlmacenDemo2026!` | Almacenista |
-  | `representante` | `RepresentaDemo2026!` | Representante |
-
-- **Administrador:** acceso completo a la aplicación. Gestiona catálogos y cuentas, registra lotes, crea solicitudes para cualquier organización y surte solicitudes pendientes.
-- **Almacenista:** registra entradas, consulta existencias y confirma salidas de solicitudes.
-- **Representante:** captura solicitudes y consulta solamente la actividad de Casa Hogar Esperanza, organización asociada a la cuenta inicial.
-- Cierra la sesión antes de probar otra cuenta. El rol no se puede cambiar desde el navegador.
-- En el ejemplo SQLite de pruebas, el folio `202600108` solicita 7 kg de arroz; al surtirlo consume 4 kg del primer lote y 3 kg del siguiente. En SQL Server, los folios los genera `Seq_Folio` al ejecutar `Sp_RegistrarSolicitud`.
-- Al abrir un movimiento, la vista de trazabilidad muestra donante, lote, alimento y organización.
-
-### Reglas de validación principales
-
-- Cantidades de lotes y solicitudes: enteros de **1 a 9,999**. Cada solicitud admite hasta **20 alimentos distintos**.
-- Contraseñas de cuentas nuevas: de **12 a 128 caracteres**, con minúscula, mayúscula, número y símbolo.
-- Usuario: de **3 a 32 caracteres**; solo letras, números, punto, guion y guion bajo.
-- Nombres, correo, unidad y zona tienen límites de longitud; el correo debe tener formato válido.
-- Las fechas deben ser válidas; la recepción no puede ser futura y la caducidad no puede preceder a la recepción ni estar vencida al registrar un lote.
-- Los datos se validan en el formulario y nuevamente en Flask. Los procedimientos almacenados limitan las cantidades; se conservan las restricciones y relaciones que ya define el esquema original.
-- Los errores de validación, permisos, sesión, conexión e inventario se muestran en un diálogo accesible por encima de la pantalla y de los formularios abiertos; los mensajes indican qué corregir cuando es posible. El servidor limita cada petición a 64 KB.
-
-Las cuentas iniciales son para demostración. Las contraseñas se guardan con hash; no se almacenan en texto plano. Puedes definir `ALIMENTA_DEMO_ADMIN_PASSWORD`, `ALIMENTA_DEMO_WAREHOUSE_PASSWORD` y `ALIMENTA_DEMO_REPRESENTATIVE_PASSWORD` antes de que Flask cree la tabla web. Define también `ALIMENTA_SECRET_KEY` para las sesiones. Para que las cuentas `WITHOUT LOGIN` de `2.sql` se usen también para autenticar a cada persona desde la aplicación, habría que implementar autenticación delegada independiente; actualmente los roles de usuario web se comprueban en Flask.
-
-## Pruebas
+## Pruebas automatizadas
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s backend -p "test_*.py"
 bun run build
 ```
-
-Las pruebas del backend usan una base SQLite temporal y no modifican `PROYECTO_FINAL`.
