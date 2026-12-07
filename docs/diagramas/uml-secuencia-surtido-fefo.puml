@@ -1,0 +1,32 @@
+@startuml
+title UML · Secuencia de surtido FEFO
+autonumber
+actor "Administrador / Almacenista" as Operador
+boundary "Interfaz Astro" as UI
+control "API Flask" as API
+database "SQL Server\nPROYECTO_FINAL" as DB
+participant "Sp_SurtirSolicitud" as SP
+
+Operador -> UI : Selecciona Surtir
+UI -> API : POST /api/requests/{id}/fulfill
+API -> DB : EXEC Sp_SurtirSolicitud @IdSolicitud
+DB -> SP : Ejecutar procedimiento
+SP -> DB : Bloquea y valida solicitud pendiente
+loop Por cada detalle
+  SP -> DB : Busca lotes vigentes por Caducidad ASC, IdLote ASC
+  SP -> DB : Inserta salida y descuenta existencia
+end
+SP -> DB : Cambia estado a Confirmada
+SP -> DB : COMMIT
+DB --> API : Resultado
+API --> UI : 200 · salidas registradas
+UI --> Operador : Confirma surtido y actualiza panel
+
+alt Falta existencia o falla el procedimiento
+  SP -> DB : ROLLBACK
+  SP -> DB : Registra número/procedimiento\ncon mensaje genérico
+  DB --> API : Error SQL
+  API --> UI : 409/500 · mensaje seguro
+  UI --> Operador : Muestra aviso y conserva datos
+end
+@enduml

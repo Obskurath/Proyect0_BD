@@ -1,0 +1,20 @@
+$ astro build
+16:03:41 [types] Generated 110ms
+16:03:41 [build] output: "static"
+16:03:41 [build] mode: "static"
+16:03:41 [build] directory: C:\Users\Vorkathr\Dev\Proyect0_BD\dist\
+16:03:41 [build] Collecting build info...
+16:03:41 [build] ✓ Completed in 182ms.
+16:03:41 [build] Building static entrypoints...
+16:03:42 [vite] ✓ built in 407ms
+16:03:42 [vite] ✓ built in 54ms
+16:03:42 [build] Rearranging server assets...
+
+ generating static routes 
+16:03:42   ├─ /index.html (+30ms) 
+16:03:42 ✓ Completed in 75ms.
+
+16:03:42 [build] ✓ Completed in 648ms.
+16:03:42 [build] 1 page(s) built in 835ms
+16:03:42 [build] Complete!
+

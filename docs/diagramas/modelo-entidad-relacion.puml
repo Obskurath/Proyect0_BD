@@ -1,0 +1,162 @@
+@startuml
+title Modelo entidad–relación · PROYECTO_FINAL
+hide circle
+skinparam linetype ortho
+skinparam entity {
+  BackgroundColor #F7F8F3
+  BorderColor #367552
+  FontColor #2B4034
+}
+
+entity "Donantes" as Donantes {
+  * IdDonante : INT <<PK>>
+  --
+  Nombre : NVARCHAR(100)
+  Correo : VARCHAR(150)
+  IdentificadorFiscal : VARBINARY(8000) <<cifrado>>
+}
+
+entity "Alimentos" as Alimentos {
+  * IdAlimento : INT <<PK>>
+  --
+  Nombre : NVARCHAR(100)
+  Unidad : VARCHAR(15)
+}
+
+entity "Lotes" as Lotes {
+  * IdLote : INT <<PK>>
+  --
+  IdDonante : INT <<FK>>
+  IdAlimento : INT <<FK>>
+  Recepcion : DATE
+  Caducidad : DATE
+  Existencia : INT
+}
+
+entity "Organizaciones" as Organizaciones {
+  * IdOrganizacion : INT <<PK>>
+  --
+  Nombre : NVARCHAR(120)
+  Zona : NVARCHAR(80)
+  Documento : VARBINARY(8000) <<cifrado>>
+}
+
+entity "Usuarios" as Usuarios {
+  * IdUsuario : INT <<PK>>
+  --
+  Usuario : NVARCHAR(32) <<UNIQUE>>
+  Nombre : NVARCHAR(100)
+  PasswordHash : NVARCHAR(512) <<hash del framework>>
+  Rol : VARCHAR(20)
+  IdOrganizacion : INT <<FK, nullable>>
+  Activo : BIT
+  Creado : DATETIME2
+}
+
+entity "Solicitudes" as Solicitudes {
+  * IdSolicitud : INT <<PK>>
+  --
+  Folio : BIGINT <<UNIQUE>>
+  IdOrganizacion : INT <<FK>>
+  Fecha : DATE
+  Estado : VARCHAR(20)
+}
+
+entity "DetalleSolicitudes" as Detalle {
+  * IdDetalle : INT <<PK>>
+  --
+  IdSolicitud : INT <<FK>>
+  IdAlimento : INT <<FK>>
+  Cantidad : INT
+}
+
+entity "SalidasLote" as Salidas {
+  * IdSalida : INT <<PK>>
+  --
+  IdDetalle : INT <<FK>>
+  IdLote : INT <<FK>>
+  Cantidad : INT
+  Fecha : DATETIME2
+}
+
+entity "LotesAuditoria" as AuditLotes {
+  * IdAuditoria : INT <<PK>>
+  --
+  Operacion : VARCHAR(10)
+  FechaOperacion : DATETIME
+  Usuario : VARCHAR(100)
+  IdLote : INT
+  ExistenciaAnterior : INT
+  ExistenciaActual : INT
+}
+
+entity "SolicitudesAuditoria" as AuditSolicitudes {
+  * IdAuditoria : INT <<PK>>
+  --
+  Operacion : VARCHAR(10)
+  FechaOperacion : DATETIME
+  Usuario : VARCHAR(100)
+  IdSolicitud : INT
+  EstadoAnterior : VARCHAR(20)
+  EstadoActual : VARCHAR(20)
+}
+
+entity "SalidasLoteAuditoria" as AuditSalidas {
+  * IdAuditoria : INT <<PK>>
+  --
+  Operacion : VARCHAR(10)
+  FechaOperacion : DATETIME
+  Usuario : VARCHAR(100)
+  IdSalida : INT
+  CantidadAnterior : INT
+  CantidadActual : INT
+}
+
+entity "ErroresLog" as Errores {
+  * IdError : INT <<PK>>
+  --
+  Numero : INT
+  Mensaje : NVARCHAR(4000)
+  Procedimiento : VARCHAR(128)
+  FechaError : DATETIME
+}
+
+entity "Lotes2025" as Lotes2025 {
+  * IdLote : INT <<PK>>
+  --
+  IdDonante : INT
+  IdAlimento : INT
+  Recepcion : DATE
+  Caducidad : DATE
+  Existencia : INT
+}
+
+entity "Lotes2026" as Lotes2026 {
+  * IdLote : INT <<PK>>
+  --
+  IdDonante : INT
+  IdAlimento : INT
+  Recepcion : DATE
+  Caducidad : DATE
+  Existencia : INT
+}
+
+Donantes ||--o{ Lotes
+Alimentos ||--o{ Lotes
+Organizaciones ||--o{ Solicitudes
+Organizaciones |o--o{ Usuarios : asignación opcional
+Solicitudes ||--|{ Detalle
+Alimentos ||--o{ Detalle
+Detalle ||--o{ Salidas
+Lotes ||--o{ Salidas
+
+note bottom of Lotes2026
+  Fragmentos físicos por año de recepción,
+  copiados desde Lotes y sin FK declaradas.
+  Seq_Folio genera los folios de solicitudes.
+end note
+note bottom of Errores
+  Mensaje es genérico: no almacena
+  ERROR_MESSAGE ni datos sensibles.
+end note
+@enduml

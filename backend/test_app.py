@@ -1,7 +1,9 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from datetime import date
+from unittest.mock import patch
 
 from app import SqlServerConnection, SqlServerCursor, SqlServerRow, create_app, register_sqlserver_request
 
@@ -647,6 +649,15 @@ class TraceabilityApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 201, response.get_json())
+
+    def test_database_error_logs_omit_raw_exception_details(self):
+        headers = self.login("admin")
+        with patch("app.get_db", side_effect=sqlite3.OperationalError("sensitive test detail")):
+            with self.assertLogs("app", level="ERROR") as captured:
+                response = self.client.get("/api/catalogs", headers=headers)
+
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("sensitive test detail", "\n".join(captured.output))
 
     def test_full_list_endpoints_return_all_rows_without_expanding_dashboard_preview(self):
         from datetime import date, timedelta

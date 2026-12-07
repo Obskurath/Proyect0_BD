@@ -1,0 +1,47 @@
+@startuml
+title UML · Casos de uso
+left to right direction
+skinparam packageStyle rectangle
+skinparam usecase {
+  BackgroundColor #F7F8F3
+  BorderColor #367552
+  ArrowColor #53645A
+}
+
+actor Administrador
+actor Almacenista
+actor Representante
+
+rectangle "Sistema de trazabilidad" {
+  usecase "Iniciar sesión" as Login
+  usecase "Administrar cuentas\ny catálogos" as Manage
+  usecase "Registrar lote\ndonado" as Receive
+  usecase "Consultar inventario" as Inventory
+  usecase "Registrar solicitud" as Request
+  usecase "Surtir solicitud\n(FEFO)" as Fulfill
+  usecase "Consultar trazabilidad\nde una salida" as Trace
+  usecase "Consultar historial\nde su organización" as History
+}
+
+Administrador --> Login
+Administrador --> Manage
+Administrador --> Receive
+Administrador --> Inventory
+Administrador --> Request
+Administrador --> Fulfill
+Administrador --> Trace
+
+Almacenista --> Login
+Almacenista --> Receive
+Almacenista --> Inventory
+Almacenista --> Fulfill
+Almacenista --> Trace
+
+Representante --> Login
+Representante --> Request
+Representante --> History
+note right of History
+  Flask limita la consulta
+  a la organización asignada.
+end note
+@enduml

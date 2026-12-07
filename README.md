@@ -120,3 +120,40 @@ con una cuenta del otro rol. El Administrador puede crear esas cuentas desde
 .\.venv\Scripts\python.exe -m unittest discover -s backend -p "test_*.py"
 bun run build
 ```
+
+## Entrega final
+
+El paquete incluye:
+
+- `database/2.sql`: esquema, procedimientos, roles, datos de prueba y caso de
+  aceptación para SQL Server.
+- `database/validar_entrega.sql`: verifica el surtido FEFO de 7 unidades
+  (4 del lote 1 y 3 del lote 2), las existencias finales y el descifrado
+  autorizado sin mostrar el dato descifrado.
+- `docs/diagramas/`: modelo entidad–relación y UML de casos de uso, clases y
+  secuencia FEFO, en fuentes PlantUML editables.
+- `docs/evidencias/`: resultados guardados de pruebas del backend y compilación.
+- `docs/presentacion-final.pdf`: exposición final del sistema.
+- `ENTREGA_Alimenta.zip`: paquete portable para entregar, sin dependencias
+  instaladas, entornos virtuales ni bases de datos locales.
+- `backend/` y `src/`: código Flask y Astro/Tailwind.
+
+### Protección de datos
+
+`database/2.sql` usa una master key, el certificado `Cert_Banco` y la llave
+simétrica `Llave_Banco` con `AES_256`. Los identificadores fiscales y documentos
+de prueba se guardan mediante `EncryptByKey`; el rol autorizado los consulta
+con `DecryptByKey`. La contraseña de la master key se debe proporcionar
+localmente como variable SQLCMD `MasterKeyPassword`; no la guardes en el
+repositorio.
+
+Las contraseñas de la aplicación se almacenan con el hash de Werkzeug y se
+verifican con `check_password_hash`. Las tablas de auditoría omiten datos
+personales; los errores SQL guardan número, procedimiento y un mensaje genérico,
+no `ERROR_MESSAGE()`. Flask tampoco escribe detalles crudos de excepciones en
+sus registros.
+
+Consulta [`docs/LEEME.md`](docs/LEEME.md) para el índice de archivos y el orden
+de validación. Ejecuta `database/validar_entrega.sql` solo después de instalar
+`database/2.sql` en una base SQL Server nueva. Las pruebas automatizadas no
+modifican SQL Server.

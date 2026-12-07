@@ -1,0 +1,90 @@
+@startuml
+title UML · Clases del dominio
+skinparam classAttributeIconSize 0
+skinparam class {
+  BackgroundColor #F7F8F3
+  BorderColor #367552
+  FontColor #2B4034
+}
+
+enum Rol {
+  admin
+  warehouse
+  representative
+}
+
+enum EstadoSolicitud {
+  Pendiente
+  Confirmada
+}
+
+class Donante {
+  +IdDonante: INT
+  +Nombre: NVARCHAR(100)
+  +Correo: VARCHAR(150)
+  +IdentificadorFiscal: VARBINARY(8000) {cifrado}
+}
+
+class Alimento {
+  +IdAlimento: INT
+  +Nombre: NVARCHAR(100)
+  +Unidad: VARCHAR(15)
+}
+
+class Lote {
+  +IdLote: INT
+  +Recepcion: DATE
+  +Caducidad: DATE
+  +Existencia: INT
+}
+
+class Organizacion {
+  +IdOrganizacion: INT
+  +Nombre: NVARCHAR(120)
+  +Zona: NVARCHAR(80)
+  +Documento: VARBINARY(8000) {cifrado}
+}
+
+class Usuario {
+  +IdUsuario: INT
+  +Usuario: NVARCHAR(32)
+  +Nombre: NVARCHAR(100)
+  +PasswordHash: NVARCHAR(512) {hash del framework}
+  +Rol: Rol
+  +Activo: BIT
+  +Creado: DATETIME2
+}
+
+class Solicitud {
+  +IdSolicitud: INT
+  +Folio: BIGINT
+  +Fecha: DATE
+  +Estado: EstadoSolicitud
+}
+
+class DetalleSolicitud {
+  +IdDetalle: INT
+  +Cantidad: INT
+}
+
+class SalidaLote {
+  +IdSalida: INT
+  +Cantidad: INT
+  +Fecha: DATETIME2
+}
+
+Donante "1" -- "0..*" Lote
+Alimento "1" -- "0..*" Lote
+Organizacion "1" -- "0..*" Solicitud
+Organizacion "0..1" -- "0..*" Usuario : organización asignada
+Solicitud "1" *-- "1..*" DetalleSolicitud
+Alimento "1" -- "0..*" DetalleSolicitud
+DetalleSolicitud "1" -- "0..*" SalidaLote
+Lote "1" -- "0..*" SalidaLote
+
+note bottom of Usuario
+  PasswordHash se genera y verifica
+  con Werkzeug; nunca se almacena
+  la contraseña en texto plano.
+end note
+@enduml

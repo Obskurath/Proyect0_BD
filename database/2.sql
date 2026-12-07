@@ -175,7 +175,8 @@ AS BEGIN
     END TRY
     BEGIN CATCH
         IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        INSERT INTO ErroresLog (Numero, Mensaje, Procedimiento) VALUES (ERROR_NUMBER(), ERROR_MESSAGE(), ERROR_PROCEDURE());
+        INSERT INTO ErroresLog (Numero, Mensaje, Procedimiento)
+        VALUES (ERROR_NUMBER(), N'Error controlado; detalle omitido para proteger datos sensibles.', ERROR_PROCEDURE());
         THROW;
     END CATCH;
 END;
@@ -196,7 +197,8 @@ AS BEGIN
     END TRY
     BEGIN CATCH
         IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        INSERT INTO ErroresLog (Numero, Mensaje, Procedimiento) VALUES (ERROR_NUMBER(), ERROR_MESSAGE(), ERROR_PROCEDURE());
+        INSERT INTO ErroresLog (Numero, Mensaje, Procedimiento)
+        VALUES (ERROR_NUMBER(), N'Error controlado; detalle omitido para proteger datos sensibles.', ERROR_PROCEDURE());
         THROW;
     END CATCH;
 END;
@@ -244,7 +246,8 @@ BEGIN
     END TRY
     BEGIN CATCH
         IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-        INSERT INTO ErroresLog (Numero, Mensaje, Procedimiento) VALUES (ERROR_NUMBER(), ERROR_MESSAGE(), ERROR_PROCEDURE());
+        INSERT INTO ErroresLog (Numero, Mensaje, Procedimiento)
+        VALUES (ERROR_NUMBER(), N'Error controlado; detalle omitido para proteger datos sensibles.', ERROR_PROCEDURE());
         THROW;
     END CATCH;
 END;
@@ -282,7 +285,7 @@ GRANT SELECT ON Solicitudes TO Administrador;
 GRANT SELECT ON DetalleSolicitudes TO Administrador;
 GRANT SELECT ON SalidasLote TO Administrador;
 GRANT CONTROL ON CERTIFICATE::Cert_Banco TO Administrador;
-GRANT VIEW DEFINITION ON SYMMETRIC KEY::Llave_Banco TO Administrador;
+GRANT CONTROL ON SYMMETRIC KEY::Llave_Banco TO Administrador;
 ALTER ROLE db_securityadmin ADD MEMBER Administrador;
 
 GRANT EXECUTE ON Sp_RecibirLote TO Administrador;
@@ -360,4 +363,5 @@ OPEN SYMMETRIC KEY Llave_Banco DECRYPTION BY CERTIFICATE Cert_Banco;
 SELECT IdDonante, Nombre, CONVERT(VARCHAR(50), DecryptByKey(IdentificadorFiscal)) AS IdentificadorFiscal FROM Donantes;
 SELECT IdOrganizacion, Nombre, CONVERT(VARCHAR(50), DecryptByKey(Documento)) AS Documento FROM Organizaciones;
 CLOSE SYMMETRIC KEY Llave_Banco;
+REVERT;
 

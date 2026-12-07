@@ -996,7 +996,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     error="La cantidad de cada alimento debe ser un entero entre 1 y 9,999.",
                     code="INVALID_INPUT",
                 ), 400
-            current_app.logger.exception("No se pudo registrar la solicitud")
+            current_app.logger.error("No se pudo registrar la solicitud; detalles técnicos omitidos.")
             return jsonify(
                 error="No se pudo guardar la solicitud mediante el procedimiento SQL. Verifica los datos e inténtalo de nuevo.",
                 code="REQUEST_PROCEDURE_ERROR",
@@ -1010,7 +1010,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 (request_id, folio, organization_id),
             ).fetchone()
         except DB_ERRORS:
-            current_app.logger.exception("No se pudo verificar la solicitud después de guardarla")
+            current_app.logger.error("No se pudo verificar la solicitud guardada; detalles técnicos omitidos.")
             return jsonify(
                 error="No se pudo confirmar que la solicitud quedó guardada. Revisa el historial antes de volver a intentarlo.",
                 code="REQUEST_PERSISTENCE_CHECK_FAILED",
@@ -1093,7 +1093,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                         error=f"No hay existencias vigentes suficientes de {food} para completar esta solicitud. No se hicieron cambios.",
                         code="INSUFFICIENT_STOCK",
                     ), 409
-                current_app.logger.exception("No se pudo confirmar la solicitud %s", request_id)
+                current_app.logger.error("No se pudo confirmar la solicitud; detalles técnicos omitidos.")
                 return jsonify(
                     error="Ocurrió un error en Sp_SurtirSolicitud. No se hicieron cambios; revisa ErroresLog e inténtalo de nuevo.",
                     code="FULFILLMENT_PROCEDURE_ERROR",
@@ -1172,7 +1172,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             ), 409
         except DB_ERRORS:
             connection.rollback()
-            current_app.logger.exception("No se pudo confirmar la solicitud %s", request_id)
+            current_app.logger.error("No se pudo confirmar la solicitud; detalles técnicos omitidos.")
             return jsonify(
                 error="Ocurrió un error al surtir la solicitud. No se hicieron cambios; actualiza e inténtalo de nuevo.",
                 code="FULFILLMENT_ERROR",
@@ -1352,7 +1352,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.errorhandler(pyodbc.IntegrityError)
     @app.errorhandler(sqlite3.IntegrityError)
     def database_constraint_error(error: Exception) -> Any:
-        current_app.logger.info("La base rechazó una operación: %s", error)
+        current_app.logger.info("La base rechazó una operación; detalles técnicos omitidos.")
         return jsonify(
             error=f"La operación no cumple las restricciones de datos: {integrity_message(error)}",
             code="DATABASE_CONSTRAINT",
@@ -1361,7 +1361,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @app.errorhandler(pyodbc.Error)
     @app.errorhandler(sqlite3.Error)
     def database_operation_error(error: Exception) -> Any:
-        current_app.logger.exception("Error al consultar la base de datos")
+        current_app.logger.error("Error al consultar la base de datos; detalles técnicos omitidos.")
         return jsonify(
             error="No se pudo completar la operación por un error de base de datos. Inténtalo de nuevo.",
             code="DATABASE_ERROR",
