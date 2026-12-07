@@ -1,14 +1,14 @@
 sequenceDiagram
     autonumber
-    actor "Administrador / Almacenista" as Operador
-    participant "Interfaz Astro" as UI
-    participant "API Flask" as API
-    database "SQL Server PROYECTO_FINAL" as DB
-    participant "Sp_SurtirSolicitud" as SP
+    actor Operador as Administrador o Almacenista
+    participant UI as Interfaz Astro
+    participant API as API Flask
+    participant DB as SQL Server PROYECTO_FINAL
+    participant SP as Sp_SurtirSolicitud
 
     Operador->>UI: Selecciona Surtir
-    UI->>API: POST /api/requests/{id}/fulfill
-    API->>DB: EXEC Sp_SurtirSolicitud @IdSolicitud
+    UI->>API: POST solicitud de surtido (IdSolicitud)
+    API->>DB: EXEC Sp_SurtirSolicitud (IdSolicitud)
     DB->>SP: Ejecutar procedimiento
     SP->>DB: Bloquea y valida solicitud pendiente
     loop Por cada detalle
