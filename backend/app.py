@@ -5,12 +5,15 @@ import re
 import secrets
 import sqlite3
 import hmac
+import threading
+from collections.abc import Iterator, Mapping
 from datetime import date, datetime, timedelta
 from functools import wraps
 from typing import Any, Callable
 from urllib.parse import urlparse
 
 from flask import Flask, current_app, g, jsonify, request, session
+import pyodbc
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -191,22 +194,221 @@ MAX_QUANTITY = 9999
 MAX_REQUEST_ITEMS = 20
 
 
+class SqlServerRow(Mapping[str, Any]):
+    def __init__(self, columns: tuple[str, ...], values: Any):
+        self._columns = columns
+        self._values = values
+        self._column_indexes = {name.casefold(): index for index, name in enumerate(columns)}
+
+    def __getitem__(self, key: str | int) -> Any:
+        if isinstance(key, int):
+            return self._values[key]
+        return self._values[self._column_indexes[key.casefold()]]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._columns)
+
+    def __len__(self) -> int:
+        return len(self._columns)
+
+
+class SqlServerCursor:
+    def __init__(self, cursor: Any):
+        self._cursor = cursor
+        self._columns = tuple(column[0] for column in cursor.description or ())
+        if not self._columns:
+            self._cursor.close()
+
+    def fetchone(self) -> SqlServerRow | None:
+        if not self._columns:
+            return None
+        row = self._cursor.fetchone()
+        self._cursor.close()
+        return SqlServerRow(self._columns, row) if row is not None else None
+
+    def fetchall(self) -> list[SqlServerRow]:
+        if not self._columns:
+            return []
+        rows = [SqlServerRow(self._columns, row) for row in self._cursor.fetchall()]
+        self._cursor.close()
+        return rows
+
+    def __iter__(self) -> Iterator[SqlServerRow]:
+        return iter(self.fetchall())
+
+
+class SqlServerConnection:
+    def __init__(self, connection: Any):
+        self._connection = connection
+
+    def execute(self, statement: str, parameters: tuple[Any, ...] = ()) -> SqlServerCursor:
+        cursor = self._connection.cursor()
+        try:
+            if parameters:
+                cursor.execute(statement, parameters)
+            else:
+                cursor.execute(statement)
+        except pyodbc.Error:
+            cursor.close()
+            raise
+        return SqlServerCursor(cursor)
+
+    def executemany(self, statement: str, parameters: list[tuple[Any, ...]]) -> SqlServerCursor:
+        cursor = self._connection.cursor()
+        try:
+            cursor.executemany(statement, parameters)
+        except pyodbc.Error:
+            cursor.close()
+            raise
+        return SqlServerCursor(cursor)
+
+    def commit(self) -> None:
+        self._connection.commit()
+
+    def rollback(self) -> None:
+        self._connection.rollback()
+
+    def close(self) -> None:
+        self._connection.close()
+
+
+DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError, pyodbc.IntegrityError)
+DB_ERRORS = (sqlite3.Error, pyodbc.Error)
+
+
 class InsufficientStock(Exception):
     def __init__(self, food_name: str):
         self.food_name = food_name
 
 
-def get_db() -> sqlite3.Connection:
+def uses_sql_server() -> bool:
+    return current_app.config["DATABASE_BACKEND"] == "sqlserver"
+
+
+def next_sqlserver_id(connection: SqlServerConnection, table: str, column: str) -> int:
+    allowed = {
+        ("Donantes", "IdDonante"),
+        ("Alimentos", "IdAlimento"),
+        ("Lotes", "IdLote"),
+        ("Organizaciones", "IdOrganizacion"),
+        ("Solicitudes", "IdSolicitud"),
+        ("DetalleSolicitudes", "IdDetalle"),
+        ("SalidasLote", "IdSalida"),
+    }
+    if (table, column) not in allowed:
+        raise ValueError("No se puede generar un identificador para esa tabla.")
+    value = connection.execute(
+        f"SELECT ISNULL(MAX({column}), 0) + 1 FROM dbo.{table} WITH (UPDLOCK, HOLDLOCK)"
+    ).fetchone()[0]
+    return int(value)
+
+
+def get_db() -> Any:
     if "db" not in g:
-        connection = sqlite3.connect(current_app.config["DATABASE"], timeout=5)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 5000")
-        connection.create_function(
-            "demo_actor", 0, lambda: getattr(g, "user", {}).get("Usuario", "system")
-        )
+        if uses_sql_server():
+            connection_string = (
+                f"DRIVER={{{current_app.config['SQLSERVER_DRIVER']}}};"
+                f"SERVER={current_app.config['SQLSERVER_SERVER']};"
+                f"DATABASE={current_app.config['SQLSERVER_DATABASE']};"
+                "Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=yes;"
+            )
+            raw_connection = pyodbc.connect(connection_string, timeout=5, autocommit=False)
+            connection = SqlServerConnection(raw_connection)
+            g.db = connection
+            ensure_sqlserver_schema(connection)
+        else:
+            connection = sqlite3.connect(current_app.config["DATABASE"], timeout=5)
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA busy_timeout = 5000")
+            connection.create_function(
+                "demo_actor", 0, lambda: getattr(g, "user", {}).get("Usuario", "system")
+            )
         g.db = connection
     return g.db
+
+
+def ensure_sqlserver_schema(connection: SqlServerConnection) -> None:
+    lock = current_app.extensions["alimenta_schema_lock"]
+    if current_app.extensions["alimenta_sqlserver_schema_ready"]:
+        return
+    with lock:
+        if current_app.extensions["alimenta_sqlserver_schema_ready"]:
+            return
+        connection.execute(
+            """DECLARE @lock_result int;
+               EXEC @lock_result = sys.sp_getapplock
+                   @Resource = N'AlimentaWebSchema',
+                   @LockMode = 'Exclusive',
+                   @LockOwner = 'Transaction',
+                   @LockTimeout = 10000;
+               IF @lock_result < 0 THROW 51000, 'No se pudo bloquear la inicialización de Alimenta.', 1;"""
+        )
+        connection.execute(
+            """IF OBJECT_ID(N'dbo.Usuarios', N'U') IS NULL
+               BEGIN
+                   CREATE TABLE dbo.Usuarios (
+                       IdUsuario INT IDENTITY(1,1) PRIMARY KEY,
+                       Usuario NVARCHAR(32) NOT NULL UNIQUE,
+                       Nombre NVARCHAR(100) NOT NULL,
+                       PasswordHash NVARCHAR(512) NOT NULL,
+                       Rol VARCHAR(20) NOT NULL CHECK (Rol IN ('admin', 'warehouse', 'representative')),
+                       IdOrganizacion INT NULL REFERENCES dbo.Organizaciones(IdOrganizacion),
+                       Activo BIT NOT NULL DEFAULT 1 CHECK (Activo IN (0, 1)),
+                       Creado DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
+                       CHECK ((Rol = 'representative' AND IdOrganizacion IS NOT NULL)
+                           OR (Rol <> 'representative' AND IdOrganizacion IS NULL))
+                   );
+                   CREATE INDEX IX_Usuarios_Rol ON dbo.Usuarios(Rol, Activo);
+               END;
+               IF NOT EXISTS (
+                   SELECT 1 FROM sys.check_constraints
+                   WHERE parent_object_id = OBJECT_ID(N'dbo.Lotes')
+                     AND name = N'CK_Lotes_Existencia_9999'
+               )
+                   ALTER TABLE dbo.Lotes ADD CONSTRAINT CK_Lotes_Existencia_9999
+                       CHECK (Existencia BETWEEN 0 AND 9999);
+               IF NOT EXISTS (
+                   SELECT 1 FROM sys.check_constraints
+                   WHERE parent_object_id = OBJECT_ID(N'dbo.DetalleSolicitudes')
+                     AND name = N'CK_DetalleSolicitudes_Cantidad_9999'
+               )
+                   ALTER TABLE dbo.DetalleSolicitudes ADD CONSTRAINT CK_DetalleSolicitudes_Cantidad_9999
+                       CHECK (Cantidad BETWEEN 1 AND 9999);
+               IF NOT EXISTS (
+                   SELECT 1 FROM sys.check_constraints
+                   WHERE parent_object_id = OBJECT_ID(N'dbo.SalidasLote')
+                     AND name = N'CK_SalidasLote_Cantidad_9999'
+               )
+                   ALTER TABLE dbo.SalidasLote ADD CONSTRAINT CK_SalidasLote_Cantidad_9999
+                       CHECK (Cantidad BETWEEN 1 AND 9999);
+               IF NOT EXISTS (
+                   SELECT 1 FROM sys.indexes
+                   WHERE object_id = OBJECT_ID(N'dbo.DetalleSolicitudes')
+                     AND name = N'UX_DetalleSolicitudes_Solicitud_Alimento'
+               )
+                   CREATE UNIQUE INDEX UX_DetalleSolicitudes_Solicitud_Alimento
+                       ON dbo.DetalleSolicitudes(IdSolicitud, IdAlimento);"""
+        )
+        user_count = connection.execute("SELECT COUNT(*) FROM dbo.Usuarios").fetchone()[0]
+        if user_count == 0:
+            initial_accounts = [
+                ("admin", "Administración", os.environ.get("ALIMENTA_DEMO_ADMIN_PASSWORD", "AdminDemo2026!"), "admin", None),
+                ("almacen", "Equipo de almacén", os.environ.get("ALIMENTA_DEMO_WAREHOUSE_PASSWORD", "AlmacenDemo2026!"), "warehouse", None),
+                ("representante", "Representante Casa Hogar Esperanza", os.environ.get("ALIMENTA_DEMO_REPRESENTATIVE_PASSWORD", "RepresentaDemo2026!"), "representative", 1),
+            ]
+            for _username, _name, password, _role, _organization_id in initial_accounts:
+                validate_password(password)
+            connection.executemany(
+                """INSERT INTO dbo.Usuarios(Usuario, Nombre, PasswordHash, Rol, IdOrganizacion)
+                   VALUES (?, ?, ?, ?, ?)""",
+                [
+                    (username, name, generate_password_hash(password), role, organization_id)
+                    for username, name, password, role, organization_id in initial_accounts
+                ],
+            )
+        connection.commit()
+        current_app.extensions["alimenta_sqlserver_schema_ready"] = True
 
 
 def close_db(_error: BaseException | None = None) -> None:
@@ -336,6 +538,10 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_mapping(
         DATABASE=os.environ.get("ALIMENTA_DATABASE", os.path.join(app.instance_path, "traceability.sqlite")),
+        DATABASE_BACKEND=os.environ.get("ALIMENTA_DATABASE_BACKEND", "sqlserver").lower(),
+        SQLSERVER_DRIVER=os.environ.get("ALIMENTA_SQLSERVER_DRIVER", "ODBC Driver 18 for SQL Server"),
+        SQLSERVER_SERVER=os.environ.get("ALIMENTA_SQLSERVER_SERVER", r".\SQLEXPRESS"),
+        SQLSERVER_DATABASE=os.environ.get("ALIMENTA_SQLSERVER_DATABASE", "PROYECTO_FINAL"),
         SECRET_KEY=os.environ.get("ALIMENTA_SECRET_KEY", "local-demo-key-change-before-deployment"),
         JSON_SORT_KEYS=False,
         SESSION_COOKIE_HTTPONLY=True,
@@ -346,7 +552,14 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     )
     if test_config:
         app.config.update(test_config)
-    initialize_database(app)
+        if test_config.get("TESTING") and "DATABASE_BACKEND" not in test_config:
+            app.config["DATABASE_BACKEND"] = "sqlite"
+    if app.config["DATABASE_BACKEND"] not in {"sqlite", "sqlserver"}:
+        raise ValueError("ALIMENTA_DATABASE_BACKEND debe ser 'sqlite' o 'sqlserver'.")
+    if app.config["DATABASE_BACKEND"] == "sqlite":
+        initialize_database(app)
+    app.extensions["alimenta_schema_lock"] = threading.Lock()
+    app.extensions["alimenta_sqlserver_schema_ready"] = False
     app.teardown_appcontext(close_db)
 
     @app.before_request
@@ -521,19 +734,28 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         elif payload.get("organization_id") not in (None, ""):
             raise ValueError("Solo las cuentas representante se asignan a una organización.")
 
+        connection = get_db()
         try:
-            cursor = get_db().execute(
-                """INSERT INTO Usuarios(Usuario, Nombre, PasswordHash, Rol, IdOrganizacion)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (username, name, generate_password_hash(password), role, organization_id),
-            )
-            get_db().commit()
-        except sqlite3.IntegrityError as error:
+            if uses_sql_server():
+                user_id = connection.execute(
+                    """INSERT INTO dbo.Usuarios(Usuario, Nombre, PasswordHash, Rol, IdOrganizacion)
+                       OUTPUT INSERTED.IdUsuario VALUES (?, ?, ?, ?, ?)""",
+                    (username, name, generate_password_hash(password), role, organization_id),
+                ).fetchone()[0]
+            else:
+                cursor = connection.execute(
+                    """INSERT INTO Usuarios(Usuario, Nombre, PasswordHash, Rol, IdOrganizacion)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (username, name, generate_password_hash(password), role, organization_id),
+                )
+                user_id = cursor.lastrowid
+            connection.commit()
+        except DB_INTEGRITY_ERRORS as error:
             return jsonify(
                 error=f"No se pudo crear el usuario: {integrity_message(error)}",
                 code="USER_ALREADY_EXISTS",
             ), 409
-        return jsonify(id=cursor.lastrowid, message="Usuario creado correctamente."), 201
+        return jsonify(id=user_id, message="Usuario creado correctamente."), 201
 
     @app.get("/api/dashboard")
     @require_role("warehouse", "representative", "admin")
@@ -543,15 +765,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         rep_filter = ""
         parameters: tuple[Any, ...] = ()
         is_representative = g.user["Rol"] == "representative"
+        sqlserver = uses_sql_server()
+        days_until_expiration = "DATEADD(day, 7, ?)" if sqlserver else "date(?, '+7 day')"
+        top_six = "TOP (6) " if sqlserver else ""
+        top_eight = "TOP (8) " if sqlserver else ""
+        limit_six = "" if sqlserver else " LIMIT 6"
+        limit_eight = "" if sqlserver else " LIMIT 8"
         if is_representative:
             rep_filter = " AND s.IdOrganizacion = ?"
             parameters = (g.user["IdOrganizacion"],)
 
         stats = connection.execute(
-            """SELECT
+            f"""SELECT
                 COALESCE(SUM(CASE WHEN Caducidad >= ? THEN Existencia ELSE 0 END), 0) AS available_units,
                 COALESCE(SUM(CASE WHEN Caducidad >= ? AND Existencia > 0 THEN 1 ELSE 0 END), 0) AS available_lots,
-                COALESCE(SUM(CASE WHEN Caducidad BETWEEN ? AND date(?, '+7 day') AND Existencia > 0 THEN 1 ELSE 0 END), 0) AS expiring_soon
+                COALESCE(SUM(CASE WHEN Caducidad BETWEEN ? AND {days_until_expiration} AND Existencia > 0 THEN 1 ELSE 0 END), 0) AS expiring_soon
                FROM Lotes""",
             (today, today, today, today),
         ).fetchone()
@@ -560,26 +788,32 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             parameters,
         ).fetchone()[0]
 
+        received_projection = "CONVERT(char(10), l.Recepcion, 23)" if sqlserver else "l.Recepcion"
+        expiration_projection = "CONVERT(char(10), l.Caducidad, 23)" if sqlserver else "l.Caducidad"
+        request_date_projection = "CONVERT(char(10), s.Fecha, 23)" if sqlserver else "s.Fecha"
+        movement_date_projection = "CONVERT(char(19), sl.Fecha, 126)" if sqlserver else "sl.Fecha"
         lots = [] if is_representative else connection.execute(
-            """SELECT l.IdLote AS id, l.Recepcion AS received, l.Caducidad AS expiration,
+            f"""SELECT {top_six}l.IdLote AS id, {received_projection} AS received,
+                      {expiration_projection} AS expiration,
                       l.Existencia AS quantity, a.Nombre AS food, a.Unidad AS unit, d.Nombre AS donor,
                       CASE WHEN l.Caducidad < ? THEN 'expired'
-                           WHEN l.Caducidad <= date(?, '+7 day') THEN 'soon'
+                           WHEN l.Caducidad <= {days_until_expiration} THEN 'soon'
                            ELSE 'available' END AS expiration_status
                FROM Lotes l JOIN Alimentos a ON a.IdAlimento = l.IdAlimento
                JOIN Donantes d ON d.IdDonante = l.IdDonante
                WHERE l.Existencia > 0
-               ORDER BY l.Caducidad ASC, l.IdLote ASC LIMIT 6""",
+               ORDER BY l.Caducidad ASC, l.IdLote ASC{limit_six}""",
             (today, today),
         ).fetchall()
         requests = connection.execute(
-            """SELECT s.IdSolicitud AS id, s.Folio AS folio, s.Fecha AS date, s.Estado AS status,
+            f"""SELECT {top_six}s.IdSolicitud AS id, s.Folio AS folio,
+                      {request_date_projection} AS date, s.Estado AS status,
                       o.Nombre AS organization, COUNT(ds.IdDetalle) AS item_count
                FROM Solicitudes s JOIN Organizaciones o ON o.IdOrganizacion = s.IdOrganizacion
                LEFT JOIN DetalleSolicitudes ds ON ds.IdSolicitud = s.IdSolicitud
                WHERE 1 = 1""" + rep_filter + """
                GROUP BY s.IdSolicitud, s.Folio, s.Fecha, s.Estado, o.Nombre
-               ORDER BY s.Fecha DESC, s.IdSolicitud DESC LIMIT 6""",
+               ORDER BY s.Fecha DESC, s.IdSolicitud DESC""" + limit_six,
             parameters,
         ).fetchall()
         stock = [] if is_representative else connection.execute(
@@ -590,7 +824,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             (today,),
         ).fetchall()
         movements = connection.execute(
-            """SELECT sl.IdSalida AS id, sl.Cantidad AS quantity, sl.Fecha AS date,
+            f"""SELECT {top_eight}sl.IdSalida AS id, sl.Cantidad AS quantity,
+                      {movement_date_projection} AS date,
                       l.IdLote AS lot_id, a.Nombre AS food, o.Nombre AS organization
                FROM SalidasLote sl JOIN Lotes l ON l.IdLote = sl.IdLote
                JOIN Alimentos a ON a.IdAlimento = l.IdAlimento
@@ -598,7 +833,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                JOIN Solicitudes s ON s.IdSolicitud = ds.IdSolicitud
                JOIN Organizaciones o ON o.IdOrganizacion = s.IdOrganizacion
                WHERE 1 = 1""" + (" AND s.IdOrganizacion = ?" if is_representative else "") + """
-               ORDER BY sl.Fecha DESC, sl.IdSalida DESC LIMIT 8""",
+               ORDER BY sl.Fecha DESC, sl.IdSalida DESC""" + limit_eight,
             parameters,
         ).fetchall()
 
@@ -652,17 +887,27 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         ).fetchone() is None:
             raise ValueError("El alimento seleccionado ya no existe. Actualiza la página y elige uno disponible.")
         try:
-            cursor = connection.execute(
-                "INSERT INTO Lotes(IdDonante, IdAlimento, Recepcion, Caducidad, Existencia) VALUES (?, ?, ?, ?, ?)",
-                (donor_id, food_id, received, expiration, quantity),
-            )
-        except sqlite3.IntegrityError as error:
+            if uses_sql_server():
+                lot_id = next_sqlserver_id(connection, "Lotes", "IdLote")
+                connection.execute(
+                    """INSERT INTO dbo.Lotes(IdLote, IdDonante, IdAlimento, Recepcion, Caducidad, Existencia)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (lot_id, donor_id, food_id, received, expiration, quantity),
+                )
+            else:
+                cursor = connection.execute(
+                    "INSERT INTO Lotes(IdDonante, IdAlimento, Recepcion, Caducidad, Existencia) VALUES (?, ?, ?, ?, ?)",
+                    (donor_id, food_id, received, expiration, quantity),
+                )
+                lot_id = cursor.lastrowid
+            connection.commit()
+        except DB_INTEGRITY_ERRORS as error:
+            connection.rollback()
             return jsonify(
                 error=f"No se pudo registrar el lote: {integrity_message(error)}",
                 code="LOT_CONSTRAINT",
             ), 400
-        connection.commit()
-        return jsonify(id=cursor.lastrowid, message="Lote registrado."), 201
+        return jsonify(id=lot_id, message="Lote registrado."), 201
 
     @app.post("/api/requests")
     @require_role("representative")
@@ -694,7 +939,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         organization_id = g.user["IdOrganizacion"]
         connection = get_db()
         try:
-            connection.execute("BEGIN IMMEDIATE")
+            if not uses_sql_server():
+                connection.execute("BEGIN IMMEDIATE")
             unknown_food = next(
                 (food_id for food_id, _quantity in clean_items
                  if connection.execute("SELECT 1 FROM Alimentos WHERE IdAlimento = ?", (food_id,)).fetchone() is None),
@@ -706,19 +952,37 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     error="Uno de los alimentos seleccionados ya no existe. Actualiza la página y vuelve a elegir los alimentos.",
                     code="FOOD_NOT_FOUND",
                 ), 400
-            connection.execute("UPDATE SecuenciaFolios SET UltimoFolio = UltimoFolio + 1 WHERE Id = 1")
-            folio = connection.execute("SELECT UltimoFolio FROM SecuenciaFolios WHERE Id = 1").fetchone()[0]
-            cursor = connection.execute(
-                "INSERT INTO Solicitudes(Folio, IdOrganizacion, Fecha, Estado) VALUES (?, ?, ?, 'Pendiente')",
-                (folio, organization_id, date.today().isoformat()),
-            )
-            request_id = cursor.lastrowid
-            connection.executemany(
-                "INSERT INTO DetalleSolicitudes(IdSolicitud, IdAlimento, Cantidad) VALUES (?, ?, ?)",
-                [(request_id, food_id, quantity) for food_id, quantity in clean_items],
-            )
+            if uses_sql_server():
+                request_id = next_sqlserver_id(connection, "Solicitudes", "IdSolicitud")
+                folio = connection.execute("SELECT NEXT VALUE FOR dbo.Seq_Folio").fetchone()[0]
+                first_detail_id = next_sqlserver_id(connection, "DetalleSolicitudes", "IdDetalle")
+                connection.execute(
+                    """INSERT INTO dbo.Solicitudes(IdSolicitud, Folio, IdOrganizacion, Fecha, Estado)
+                       VALUES (?, ?, ?, ?, 'Pendiente')""",
+                    (request_id, folio, organization_id, date.today()),
+                )
+                connection.executemany(
+                    """INSERT INTO dbo.DetalleSolicitudes(IdDetalle, IdSolicitud, IdAlimento, Cantidad)
+                       VALUES (?, ?, ?, ?)""",
+                    [
+                        (first_detail_id + index, request_id, food_id, quantity)
+                        for index, (food_id, quantity) in enumerate(clean_items)
+                    ],
+                )
+            else:
+                connection.execute("UPDATE SecuenciaFolios SET UltimoFolio = UltimoFolio + 1 WHERE Id = 1")
+                folio = connection.execute("SELECT UltimoFolio FROM SecuenciaFolios WHERE Id = 1").fetchone()[0]
+                cursor = connection.execute(
+                    "INSERT INTO Solicitudes(Folio, IdOrganizacion, Fecha, Estado) VALUES (?, ?, ?, 'Pendiente')",
+                    (folio, organization_id, date.today().isoformat()),
+                )
+                request_id = cursor.lastrowid
+                connection.executemany(
+                    "INSERT INTO DetalleSolicitudes(IdSolicitud, IdAlimento, Cantidad) VALUES (?, ?, ?)",
+                    [(request_id, food_id, quantity) for food_id, quantity in clean_items],
+                )
             connection.commit()
-        except sqlite3.IntegrityError as error:
+        except DB_INTEGRITY_ERRORS as error:
             connection.rollback()
             return jsonify(
                 error=f"No se pudo guardar la solicitud: {integrity_message(error)}",
@@ -733,7 +997,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         today = date.today().isoformat()
         output_time = datetime.now().isoformat(timespec="seconds")
         try:
-            connection.execute("BEGIN IMMEDIATE")
+            if not uses_sql_server():
+                connection.execute("BEGIN IMMEDIATE")
             solicitud = connection.execute(
                 "SELECT Estado FROM Solicitudes WHERE IdSolicitud = ?", (request_id,)
             ).fetchone()
@@ -764,15 +1029,24 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                     quantity = min(remaining, lot["Existencia"])
                     if quantity <= 0:
                         continue
-                    cursor = connection.execute(
-                        "INSERT INTO SalidasLote(IdDetalle, IdLote, Cantidad, Fecha) VALUES (?, ?, ?, ?)",
-                        (detail["id"], lot["IdLote"], quantity, output_time),
-                    )
+                    if uses_sql_server():
+                        output_id = next_sqlserver_id(connection, "SalidasLote", "IdSalida")
+                        connection.execute(
+                            """INSERT INTO dbo.SalidasLote(IdSalida, IdDetalle, IdLote, Cantidad, Fecha)
+                               VALUES (?, ?, ?, ?, ?)""",
+                            (output_id, detail["id"], lot["IdLote"], quantity, output_time),
+                        )
+                    else:
+                        cursor = connection.execute(
+                            "INSERT INTO SalidasLote(IdDetalle, IdLote, Cantidad, Fecha) VALUES (?, ?, ?, ?)",
+                            (detail["id"], lot["IdLote"], quantity, output_time),
+                        )
+                        output_id = cursor.lastrowid
                     connection.execute(
                         "UPDATE Lotes SET Existencia = Existencia - ? WHERE IdLote = ?",
                         (quantity, lot["IdLote"]),
                     )
-                    outputs.append({"id": cursor.lastrowid, "lot_id": lot["IdLote"], "quantity": quantity})
+                    outputs.append({"id": output_id, "lot_id": lot["IdLote"], "quantity": quantity})
                     remaining -= quantity
                     if remaining == 0:
                         break
@@ -789,7 +1063,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 error=f"No hay existencias vigentes suficientes de {error.food_name} para completar esta solicitud. No se hicieron cambios.",
                 code="INSUFFICIENT_STOCK",
             ), 409
-        except sqlite3.Error:
+        except DB_ERRORS:
             connection.rollback()
             current_app.logger.exception("No se pudo confirmar la solicitud %s", request_id)
             return jsonify(
@@ -802,9 +1076,12 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @require_role("warehouse", "representative", "admin")
     def trace_output(output_id: int) -> Any:
         connection = get_db()
+        output_date = "CONVERT(char(19), sl.Fecha, 126)" if uses_sql_server() else "sl.Fecha"
+        received_date = "CONVERT(char(10), l.Recepcion, 23)" if uses_sql_server() else "l.Recepcion"
+        expiration_date = "CONVERT(char(10), l.Caducidad, 23)" if uses_sql_server() else "l.Caducidad"
         row = connection.execute(
-            """SELECT sl.IdSalida AS output_id, sl.Cantidad AS quantity, sl.Fecha AS output_date,
-                      l.IdLote AS lot_id, l.Recepcion AS received, l.Caducidad AS expiration,
+            f"""SELECT sl.IdSalida AS output_id, sl.Cantidad AS quantity, {output_date} AS output_date,
+                      l.IdLote AS lot_id, {received_date} AS received, {expiration_date} AS expiration,
                       a.Nombre AS food, a.Unidad AS unit, d.Nombre AS donor, d.Correo AS donor_email,
                       o.IdOrganizacion AS organization_id, o.Nombre AS organization, o.Zona AS zone,
                       s.Folio AS folio
@@ -841,25 +1118,52 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     def create_catalog_entry(resource: str) -> Any:
         payload = json_body()
         connection = get_db()
+        entry_id: int | None = None
         try:
             if resource == "foods":
                 name = required_text(payload.get("name"), "El nombre del alimento", 100)
                 unit = required_text(payload.get("unit"), "La unidad de inventario", 15)
-                cursor = connection.execute("INSERT INTO Alimentos(Nombre, Unidad) VALUES (?, ?)", (name, unit))
+                if uses_sql_server():
+                    entry_id = next_sqlserver_id(connection, "Alimentos", "IdAlimento")
+                    connection.execute(
+                        "INSERT INTO dbo.Alimentos(IdAlimento, Nombre, Unidad) VALUES (?, ?, ?)",
+                        (entry_id, name, unit),
+                    )
+                else:
+                    cursor = connection.execute("INSERT INTO Alimentos(Nombre, Unidad) VALUES (?, ?)", (name, unit))
+                    entry_id = cursor.lastrowid
             elif resource == "donors":
                 name = required_text(payload.get("name"), "El nombre del donante", 100)
                 email = required_text(payload.get("email"), "El correo del donante", 150)
                 if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
                     raise ValueError("Escribe un correo electrónico válido para el donante.")
-                cursor = connection.execute("INSERT INTO Donantes(Nombre, Correo) VALUES (?, ?)", (name, email))
+                if uses_sql_server():
+                    entry_id = next_sqlserver_id(connection, "Donantes", "IdDonante")
+                    connection.execute(
+                        "INSERT INTO dbo.Donantes(IdDonante, Nombre, Correo) VALUES (?, ?, ?)",
+                        (entry_id, name, email),
+                    )
+                else:
+                    cursor = connection.execute("INSERT INTO Donantes(Nombre, Correo) VALUES (?, ?)", (name, email))
+                    entry_id = cursor.lastrowid
             elif resource == "organizations":
                 name = required_text(payload.get("name"), "El nombre de la organización", 120)
                 zone = required_text(payload.get("zone"), "La zona de atención", 80)
-                cursor = connection.execute("INSERT INTO Organizaciones(Nombre, Zona) VALUES (?, ?)", (name, zone))
+                if uses_sql_server():
+                    entry_id = next_sqlserver_id(connection, "Organizaciones", "IdOrganizacion")
+                    connection.execute(
+                        "INSERT INTO dbo.Organizaciones(IdOrganizacion, Nombre, Zona) VALUES (?, ?, ?)",
+                        (entry_id, name, zone),
+                    )
+                else:
+                    cursor = connection.execute("INSERT INTO Organizaciones(Nombre, Zona) VALUES (?, ?)", (name, zone))
+                    entry_id = cursor.lastrowid
             else:
                 return jsonify(error="Ese tipo de catálogo no está disponible. Elige alimento, donante u organización.", code="CATALOG_NOT_FOUND"), 404
-        except sqlite3.IntegrityError as error:
-            if "UNIQUE" in str(error):
+        except DB_INTEGRITY_ERRORS as error:
+            connection.rollback()
+            error_text = str(error)
+            if "UNIQUE" in error_text.upper() or "2627" in error_text or "2601" in error_text:
                 duplicate_messages = {
                     "foods": "Ya existe un alimento con ese nombre. Escribe un nombre diferente.",
                     "donors": "Ya existe un donante con ese correo. Verifica el correo capturado.",
@@ -870,22 +1174,24 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 message = f"No se pudo agregar el registro: {integrity_message(error)}"
             return jsonify(error=message, code="CATALOG_CONSTRAINT"), 409
         connection.commit()
-        return jsonify(id=cursor.lastrowid, message="Registro agregado al catálogo."), 201
+        return jsonify(id=entry_id, message="Registro agregado al catálogo."), 201
 
     @app.errorhandler(ValueError)
     def invalid_value(error: ValueError) -> Any:
         return jsonify(error=str(error), code="INVALID_INPUT"), 400
 
+    @app.errorhandler(pyodbc.IntegrityError)
     @app.errorhandler(sqlite3.IntegrityError)
-    def database_constraint_error(error: sqlite3.IntegrityError) -> Any:
+    def database_constraint_error(error: Exception) -> Any:
         current_app.logger.info("La base rechazó una operación: %s", error)
         return jsonify(
             error=f"La operación no cumple las restricciones de datos: {integrity_message(error)}",
             code="DATABASE_CONSTRAINT",
         ), 409
 
+    @app.errorhandler(pyodbc.Error)
     @app.errorhandler(sqlite3.Error)
-    def database_operation_error(error: sqlite3.Error) -> Any:
+    def database_operation_error(error: Exception) -> Any:
         current_app.logger.exception("Error al consultar la base de datos")
         return jsonify(
             error="No se pudo completar la operación por un error de base de datos. Inténtalo de nuevo.",
@@ -986,13 +1292,13 @@ def public_user(user: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def integrity_message(error: sqlite3.IntegrityError) -> str:
-    message = str(error)
-    if "UNIQUE" in message:
+def integrity_message(error: Exception) -> str:
+    message = str(error).upper()
+    if "UNIQUE" in message or "2627" in message or "2601" in message:
         return "ya existe un registro con esos datos."
     if "FOREIGN KEY" in message:
         return "revisa que el alimento y el donante existan."
-    if "CHECK" in message:
+    if "CHECK" in message or "CHECK CONSTRAINT" in message:
         return "alguno de los valores no cumple las reglas del sistema."
     return "revisa los datos enviados."
 
