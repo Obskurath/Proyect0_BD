@@ -124,6 +124,70 @@ class TraceabilityApiTests(unittest.TestCase):
             ).fetchone()["IdOrganizacion"]
         self.assertEqual(organization, 1)
 
+    def test_administrator_can_register_lot_create_request_and_fulfill_it(self):
+        headers = self.login("admin", "AdminDemo2026!")
+        from datetime import date, timedelta
+
+        today = date.today()
+        lot_response = self.client.post(
+            "/api/lots",
+            headers=headers,
+            json={
+                "donor_id": 1,
+                "food_id": 1,
+                "received": today.isoformat(),
+                "expiration": (today + timedelta(days=30)).isoformat(),
+                "quantity": 1,
+            },
+        )
+        self.assertEqual(lot_response.status_code, 201, lot_response.get_json())
+
+        request_response = self.client.post(
+            "/api/requests",
+            headers=headers,
+            json={"organization_id": 2, "items": [{"food_id": 1, "quantity": 1}]},
+        )
+        self.assertEqual(request_response.status_code, 201, request_response.get_json())
+
+        fulfillment_response = self.client.post(
+            f"/api/requests/{request_response.get_json()['id']}/fulfill",
+            headers=headers,
+            json={},
+        )
+        self.assertEqual(fulfillment_response.status_code, 200, fulfillment_response.get_json())
+        self.assertTrue(fulfillment_response.get_json()["outputs"])
+
+        with self.app.app_context():
+            from app import get_db
+
+            connection = get_db()
+            request = connection.execute(
+                "SELECT IdOrganizacion, Estado FROM Solicitudes WHERE IdSolicitud = ?",
+                (request_response.get_json()["id"],),
+            ).fetchone()
+        self.assertEqual(request["IdOrganizacion"], 2)
+        self.assertEqual(request["Estado"], "Confirmada")
+
+    def test_administrator_request_requires_an_existing_organization(self):
+        headers = self.login("admin", "AdminDemo2026!")
+        response = self.client.post(
+            "/api/requests",
+            headers=headers,
+            json={"organization_id": 99999, "items": [{"food_id": 1, "quantity": 1}]},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("La organización seleccionada no existe", response.get_json()["error"])
+
+    def test_warehouse_cannot_create_requests(self):
+        headers = self.login()
+        response = self.client.post(
+            "/api/requests",
+            headers=headers,
+            json={"organization_id": 1, "items": [{"food_id": 1, "quantity": 1}]},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["code"], "ROLE_FORBIDDEN")
+
     def test_representative_cannot_trace_another_organizations_output(self):
         headers = self.login("representante", "RepresentaDemo2026!")
         response = self.client.get("/api/trace/1", headers=headers)

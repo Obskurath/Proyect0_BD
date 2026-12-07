@@ -361,34 +361,60 @@ def ensure_sqlserver_schema(connection: SqlServerConnection) -> None:
                    );
                    CREATE INDEX IX_Usuarios_Rol ON dbo.Usuarios(Rol, Activo);
                END;
-               IF NOT EXISTS (
+               DECLARE @legacyCheck sysname;
+               DECLARE @legacySql nvarchar(300);
+               WHILE EXISTS (
                    SELECT 1 FROM sys.check_constraints
                    WHERE parent_object_id = OBJECT_ID(N'dbo.Lotes')
-                     AND name = N'CK_Lotes_Existencia_9999'
                )
-                   ALTER TABLE dbo.Lotes ADD CONSTRAINT CK_Lotes_Existencia_9999
-                       CHECK (Existencia BETWEEN 0 AND 9999);
-               IF NOT EXISTS (
+               BEGIN
+                   SELECT TOP (1) @legacyCheck = name FROM sys.check_constraints
+                   WHERE parent_object_id = OBJECT_ID(N'dbo.Lotes');
+                   SET @legacySql = N'ALTER TABLE dbo.Lotes DROP CONSTRAINT ' + QUOTENAME(@legacyCheck);
+                   EXEC sys.sp_executesql @legacySql;
+               END;
+               WHILE EXISTS (
                    SELECT 1 FROM sys.check_constraints
                    WHERE parent_object_id = OBJECT_ID(N'dbo.DetalleSolicitudes')
-                     AND name = N'CK_DetalleSolicitudes_Cantidad_9999'
                )
-                   ALTER TABLE dbo.DetalleSolicitudes ADD CONSTRAINT CK_DetalleSolicitudes_Cantidad_9999
-                       CHECK (Cantidad BETWEEN 1 AND 9999);
+               BEGIN
+                   SELECT TOP (1) @legacyCheck = name FROM sys.check_constraints
+                   WHERE parent_object_id = OBJECT_ID(N'dbo.DetalleSolicitudes');
+                   SET @legacySql = N'ALTER TABLE dbo.DetalleSolicitudes DROP CONSTRAINT ' + QUOTENAME(@legacyCheck);
+                   EXEC sys.sp_executesql @legacySql;
+               END;
+               WHILE EXISTS (
+                   SELECT 1 FROM sys.check_constraints
+                   WHERE parent_object_id = OBJECT_ID(N'dbo.SalidasLote')
+                     AND definition LIKE N'%9999%'
+               )
+               BEGIN
+                   SELECT TOP (1) @legacyCheck = name FROM sys.check_constraints
+                   WHERE parent_object_id = OBJECT_ID(N'dbo.SalidasLote')
+                     AND definition LIKE N'%9999%';
+                   SET @legacySql = N'ALTER TABLE dbo.SalidasLote DROP CONSTRAINT ' + QUOTENAME(@legacyCheck);
+                   EXEC sys.sp_executesql @legacySql;
+               END;
                IF NOT EXISTS (
                    SELECT 1 FROM sys.check_constraints
                    WHERE parent_object_id = OBJECT_ID(N'dbo.SalidasLote')
-                     AND name = N'CK_SalidasLote_Cantidad_9999'
+                     AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(definition, N'[', N''), N']', N''), N'(', N''), N')', N''), N' ', N'') = N'Cantidad>0'
                )
-                   ALTER TABLE dbo.SalidasLote ADD CONSTRAINT CK_SalidasLote_Cantidad_9999
-                       CHECK (Cantidad BETWEEN 1 AND 9999);
-               IF NOT EXISTS (
+                   ALTER TABLE dbo.SalidasLote ADD CHECK (Cantidad > 0);
+               IF EXISTS (
+                   SELECT 1 FROM sys.key_constraints
+                   WHERE parent_object_id = OBJECT_ID(N'dbo.DetalleSolicitudes')
+                     AND name = N'UQ_DetalleSolicitudes_Solicitud_Alimento'
+               )
+                   ALTER TABLE dbo.DetalleSolicitudes
+                       DROP CONSTRAINT UQ_DetalleSolicitudes_Solicitud_Alimento;
+               IF EXISTS (
                    SELECT 1 FROM sys.indexes
                    WHERE object_id = OBJECT_ID(N'dbo.DetalleSolicitudes')
                      AND name = N'UX_DetalleSolicitudes_Solicitud_Alimento'
+                     AND is_unique_constraint = 0
                )
-                   CREATE UNIQUE INDEX UX_DetalleSolicitudes_Solicitud_Alimento
-                       ON dbo.DetalleSolicitudes(IdSolicitud, IdAlimento);"""
+                   DROP INDEX UX_DetalleSolicitudes_Solicitud_Alimento ON dbo.DetalleSolicitudes;"""
         )
         user_count = connection.execute("SELECT COUNT(*) FROM dbo.Usuarios").fetchone()[0]
         if user_count == 0:
@@ -863,7 +889,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         return jsonify(requests=data["requests"])
 
     @app.post("/api/lots")
-    @require_role("warehouse")
+    @require_role("warehouse", "admin")
     def receive_lot() -> Any:
         payload = json_body()
         donor_id = positive_integer(payload.get("donor_id"), "El donante", maximum=2_147_483_647)
@@ -890,8 +916,7 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             if uses_sql_server():
                 lot_id = next_sqlserver_id(connection, "Lotes", "IdLote")
                 connection.execute(
-                    """INSERT INTO dbo.Lotes(IdLote, IdDonante, IdAlimento, Recepcion, Caducidad, Existencia)
-                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    "EXEC dbo.Sp_RecibirLote ?, ?, ?, ?, ?, ?",
                     (lot_id, donor_id, food_id, received, expiration, quantity),
                 )
             else:
@@ -901,16 +926,29 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 )
                 lot_id = cursor.lastrowid
             connection.commit()
-        except DB_INTEGRITY_ERRORS as error:
-            connection.rollback()
+        except DB_ERRORS as error:
+            if uses_sql_server():
+                connection.commit()
+            else:
+                connection.rollback()
+            if uses_sql_server() and "50001" in str(error):
+                return jsonify(
+                    error="La existencia del lote debe ser un entero entre 1 y 9,999.",
+                    code="INVALID_INPUT",
+                ), 400
+            if uses_sql_server() and "50006" in str(error):
+                return jsonify(
+                    error="La fecha de caducidad no puede ser anterior a la fecha de recepción.",
+                    code="INVALID_INPUT",
+                ), 400
             return jsonify(
                 error=f"No se pudo registrar el lote: {integrity_message(error)}",
                 code="LOT_CONSTRAINT",
-            ), 400
+            ), 409 if isinstance(error, DB_INTEGRITY_ERRORS) else 500
         return jsonify(id=lot_id, message="Lote registrado."), 201
 
     @app.post("/api/requests")
-    @require_role("representative")
+    @require_role("representative", "admin")
     def create_request() -> Any:
         payload = json_body()
         items = payload.get("items")
@@ -936,10 +974,22 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
             seen_foods.add(food_id)
             clean_items.append((food_id, quantity))
 
-        organization_id = g.user["IdOrganizacion"]
+        if g.user["Rol"] == "representative":
+            organization_id = g.user["IdOrganizacion"]
+        else:
+            organization_id = positive_integer(
+                payload.get("organization_id"), "La organización", maximum=2_147_483_647
+            )
         connection = get_db()
+        if connection.execute(
+            "SELECT 1 FROM Organizaciones WHERE IdOrganizacion = ?", (organization_id,)
+        ).fetchone() is None:
+            raise ValueError("La organización seleccionada no existe. Actualiza el catálogo y selecciona una organización disponible.")
         try:
-            if not uses_sql_server():
+            if uses_sql_server():
+                connection.commit()
+                connection.execute("BEGIN TRANSACTION")
+            else:
                 connection.execute("BEGIN IMMEDIATE")
             unknown_food = next(
                 (food_id for food_id, _quantity in clean_items
@@ -954,21 +1004,22 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 ), 400
             if uses_sql_server():
                 request_id = next_sqlserver_id(connection, "Solicitudes", "IdSolicitud")
-                folio = connection.execute("SELECT NEXT VALUE FOR dbo.Seq_Folio").fetchone()[0]
                 first_detail_id = next_sqlserver_id(connection, "DetalleSolicitudes", "IdDetalle")
-                connection.execute(
-                    """INSERT INTO dbo.Solicitudes(IdSolicitud, Folio, IdOrganizacion, Fecha, Estado)
-                       VALUES (?, ?, ?, ?, 'Pendiente')""",
-                    (request_id, folio, organization_id, date.today()),
-                )
-                connection.executemany(
-                    """INSERT INTO dbo.DetalleSolicitudes(IdDetalle, IdSolicitud, IdAlimento, Cantidad)
-                       VALUES (?, ?, ?, ?)""",
-                    [
-                        (first_detail_id + index, request_id, food_id, quantity)
-                        for index, (food_id, quantity) in enumerate(clean_items)
-                    ],
-                )
+                for index, (food_id, quantity) in enumerate(clean_items):
+                    connection.execute(
+                        "EXEC dbo.Sp_RegistrarSolicitud ?, ?, ?, ?, ?, ?",
+                        (
+                            request_id,
+                            organization_id,
+                            date.today(),
+                            first_detail_id + index,
+                            food_id,
+                            quantity,
+                        ),
+                    )
+                folio = connection.execute(
+                    "SELECT Folio FROM dbo.Solicitudes WHERE IdSolicitud = ?", (request_id,)
+                ).fetchone()[0]
             else:
                 connection.execute("UPDATE SecuenciaFolios SET UltimoFolio = UltimoFolio + 1 WHERE Id = 1")
                 folio = connection.execute("SELECT UltimoFolio FROM SecuenciaFolios WHERE Id = 1").fetchone()[0]
@@ -983,22 +1034,106 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 )
             connection.commit()
         except DB_INTEGRITY_ERRORS as error:
-            connection.rollback()
+            if uses_sql_server():
+                connection.commit()
+            else:
+                connection.rollback()
             return jsonify(
                 error=f"No se pudo guardar la solicitud: {integrity_message(error)}",
                 code="REQUEST_CONSTRAINT",
             ), 400
+        except DB_ERRORS as error:
+            if uses_sql_server():
+                connection.commit()
+            else:
+                connection.rollback()
+            if uses_sql_server() and "50005" in str(error):
+                return jsonify(
+                    error="La cantidad de cada alimento debe ser un entero entre 1 y 9,999.",
+                    code="INVALID_INPUT",
+                ), 400
+            current_app.logger.exception("No se pudo registrar la solicitud")
+            return jsonify(
+                error="No se pudo guardar la solicitud mediante el procedimiento SQL. Verifica los datos e inténtalo de nuevo.",
+                code="REQUEST_PROCEDURE_ERROR",
+            ), 500
         return jsonify(id=request_id, folio=folio, message="Solicitud registrada."), 201
 
     @app.post("/api/requests/<int:request_id>/fulfill")
-    @require_role("warehouse")
+    @require_role("warehouse", "admin")
     def fulfill_request(request_id: int) -> Any:
         connection = get_db()
         today = date.today().isoformat()
         output_time = datetime.now().isoformat(timespec="seconds")
+        if uses_sql_server():
+            procedure_started = False
+            try:
+                connection.commit()
+                connection.execute("BEGIN TRANSACTION")
+                procedure_started = True
+                connection.execute("EXEC dbo.Sp_SurtirSolicitud ?", (request_id,))
+                output_rows = connection.execute(
+                    """SELECT sl.IdSalida AS id, sl.IdLote AS lot_id, sl.Cantidad AS quantity
+                       FROM dbo.SalidasLote sl
+                       JOIN dbo.DetalleSolicitudes ds ON ds.IdDetalle = sl.IdDetalle
+                       WHERE ds.IdSolicitud = ?
+                       ORDER BY sl.IdSalida""",
+                    (request_id,),
+                ).fetchall()
+                connection.commit()
+            except DB_ERRORS as error:
+                if procedure_started:
+                    connection.commit()
+                else:
+                    connection.rollback()
+                error_text = str(error)
+                if "50002" in error_text:
+                    solicitud = connection.execute(
+                        "SELECT Estado FROM dbo.Solicitudes WHERE IdSolicitud = ?", (request_id,)
+                    ).fetchone()
+                    connection.commit()
+                    if solicitud is None:
+                        return jsonify(
+                            error="La solicitud no existe. Actualiza la lista y selecciona una solicitud disponible.",
+                            code="REQUEST_NOT_FOUND",
+                        ), 404
+                    return jsonify(
+                        error="Esta solicitud ya fue atendida y no se puede surtir nuevamente. Actualiza la lista.",
+                        code="REQUEST_ALREADY_FULFILLED",
+                    ), 409
+                if "50003" in error_text:
+                    shortage = connection.execute(
+                        """SELECT TOP (1) a.Nombre AS food
+                           FROM dbo.DetalleSolicitudes ds
+                           JOIN dbo.Alimentos a ON a.IdAlimento = ds.IdAlimento
+                           LEFT JOIN dbo.Lotes l ON l.IdAlimento = ds.IdAlimento
+                           WHERE ds.IdSolicitud = ?
+                           GROUP BY ds.IdDetalle, ds.Cantidad, a.Nombre
+                           HAVING COALESCE(SUM(
+                               CASE WHEN l.Caducidad >= ? THEN l.Existencia ELSE 0 END
+                           ), 0) < ds.Cantidad
+                           ORDER BY ds.IdDetalle""",
+                        (request_id, today),
+                    ).fetchone()
+                    connection.commit()
+                    food = shortage["food"] if shortage else "uno o más alimentos"
+                    return jsonify(
+                        error=f"No hay existencias vigentes suficientes de {food} para completar esta solicitud. No se hicieron cambios.",
+                        code="INSUFFICIENT_STOCK",
+                    ), 409
+                current_app.logger.exception("No se pudo confirmar la solicitud %s", request_id)
+                return jsonify(
+                    error="Ocurrió un error en Sp_SurtirSolicitud. No se hicieron cambios; revisa ErroresLog e inténtalo de nuevo.",
+                    code="FULFILLMENT_PROCEDURE_ERROR",
+                ), 500
+            return jsonify(
+                request_id=request_id,
+                outputs=[dict(row) for row in output_rows],
+                message="Solicitud surtida.",
+            ), 200
+
         try:
-            if not uses_sql_server():
-                connection.execute("BEGIN IMMEDIATE")
+            connection.execute("BEGIN IMMEDIATE")
             solicitud = connection.execute(
                 "SELECT Estado FROM Solicitudes WHERE IdSolicitud = ?", (request_id,)
             ).fetchone()
@@ -1076,6 +1211,70 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
     @require_role("warehouse", "representative", "admin")
     def trace_output(output_id: int) -> Any:
         connection = get_db()
+        if uses_sql_server():
+            procedure_row = connection.execute(
+                "EXEC dbo.Sp_ConsultarOrigenSalida ?", (output_id,)
+            ).fetchone()
+            if procedure_row is None:
+                return jsonify(
+                    error="No se encontró el movimiento solicitado. Actualiza el historial e inténtalo de nuevo.",
+                    code="MOVEMENT_NOT_FOUND",
+                ), 404
+            related = connection.execute(
+                """SELECT ds.IdAlimento AS food_id, a.Nombre AS food, a.Unidad AS unit,
+                          o.IdOrganizacion AS organization_id, o.Nombre AS organization,
+                          o.Zona AS zone, s.Folio AS folio
+                   FROM dbo.SalidasLote sl
+                   JOIN dbo.DetalleSolicitudes ds ON ds.IdDetalle = sl.IdDetalle
+                   JOIN dbo.Solicitudes s ON s.IdSolicitud = ds.IdSolicitud
+                   JOIN dbo.Organizaciones o ON o.IdOrganizacion = s.IdOrganizacion
+                   JOIN dbo.Alimentos a ON a.IdAlimento = ds.IdAlimento
+                   WHERE sl.IdSalida = ?""",
+                (output_id,),
+            ).fetchone()
+            if related is None:
+                return jsonify(
+                    error="No se encontró la solicitud asociada a este movimiento.",
+                    code="TRACE_DATA_INCOMPLETE",
+                ), 404
+            if (
+                g.user["Rol"] == "representative"
+                and related["organization_id"] != g.user["IdOrganizacion"]
+            ):
+                return jsonify(
+                    error="No tienes permiso para consultar la trazabilidad de otra organización.",
+                    code="ROLE_FORBIDDEN",
+                ), 403
+            output_time = procedure_row["Fecha"]
+            received_date = procedure_row["Recepcion"]
+            expiration_date = procedure_row["Caducidad"]
+            return jsonify(
+                output={
+                    "id": procedure_row["IdSalida"],
+                    "quantity": procedure_row["Cantidad"],
+                    "date": output_time.isoformat(timespec="seconds")
+                    if isinstance(output_time, datetime) else output_time,
+                },
+                lot={
+                    "id": procedure_row["IdLote"],
+                    "received": received_date.isoformat()
+                    if isinstance(received_date, date) else received_date,
+                    "expiration": expiration_date.isoformat()
+                    if isinstance(expiration_date, date) else expiration_date,
+                },
+                food={"name": related["food"], "unit": related["unit"]},
+                donor={
+                    "name": procedure_row["Donante"],
+                    "email": procedure_row["Correo"],
+                },
+                organization={
+                    "id": related["organization_id"],
+                    "name": related["organization"],
+                    "zone": related["zone"],
+                },
+                request={"folio": related["folio"]},
+            )
+
         output_date = "CONVERT(char(19), sl.Fecha, 126)" if uses_sql_server() else "sl.Fecha"
         received_date = "CONVERT(char(10), l.Recepcion, 23)" if uses_sql_server() else "l.Recepcion"
         expiration_date = "CONVERT(char(10), l.Caducidad, 23)" if uses_sql_server() else "l.Caducidad"

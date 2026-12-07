@@ -7,10 +7,11 @@ Panel web de demostración para registrar donaciones, controlar inventario por l
 - **Frontend:** Astro 7 y Tailwind CSS 4.
 - **Backend:** Flask con `pyodbc`, sesiones autenticadas, contraseñas con hash y protección CSRF.
 - **Base de datos predeterminada:** SQL Server, instancia `.\SQLEXPRESS`, base `PROYECTO_FINAL` creada por `2.sql` y autenticación de Windows.
+- El único script SQL del proyecto es [database/2.sql](./database/2.sql). En SQL Server crea las tablas originales, `Usuarios`, los procedimientos almacenados, roles, auditorías y datos de prueba. Flask asegura `Usuarios` si falta, pero no ejecuta `2.sql` ni modifica los procedimientos almacenados al iniciar.
 
-Al conectarse por primera vez, Flask añade la tabla `Usuarios` necesaria para el inicio de sesión web y restricciones de cantidad de hasta 9,999. No vuelve a ejecutar `2.sql`, no reemplaza ni borra las tablas existentes. Las cuentas web y sus roles son independientes de los usuarios/roles de base de datos definidos en el script.
+Flask invoca `Sp_RecibirLote`, `Sp_RegistrarSolicitud`, `Sp_SurtirSolicitud` y `Sp_ConsultarOrigenSalida` para sus operaciones correspondientes. Los catálogos y las cuentas web usan consultas parametrizadas porque `2.sql` no define procedimientos para administrarlos. Se agrega `Usuarios` para las cuentas web; las tablas originales conservan sus columnas y restricciones. Los roles de la aplicación no son los usuarios SQL `WITHOUT LOGIN` definidos en el script.
 
-> `2.sql` crea y cifra datos sensibles en SQL Server. La aplicación no muestra ni descifra los campos fiscales o documentos; antes de usarla en producción se deben revisar los permisos, secretos, certificados TLS y requisitos de seguridad.
+> `2.sql` crea y cifra datos sensibles en SQL Server. Para ejecutarlo desde SSMS, habilita **SQLCMD Mode** y define la variable SQLCMD `MasterKeyPassword` con una contraseña privada y nueva. El script no incluye una contraseña real de llave maestra. Ejecútalo una sola vez en una base nueva: crea la base `PROYECTO_FINAL`, agrega datos de demostración y no es idempotente. Si la base ya existe, no vuelvas a ejecutar el archivo completo; Flask no actualizará los procedimientos almacenados automáticamente.
 
 ## Iniciar en Windows
 
@@ -42,7 +43,7 @@ Si todavía no configuraste las dependencias, desde la raíz del proyecto:
 
    ```powershell
    bun install
-   astro dev --background
+   bun run dev
    ```
 
    Abre `http://localhost:4321`.
@@ -72,11 +73,11 @@ La URL del backend se puede cambiar con `PUBLIC_API_URL` (por ejemplo, `http://1
   | `almacen` | `AlmacenDemo2026!` | Almacenista |
   | `representante` | `RepresentaDemo2026!` | Representante |
 
-- **Administrador:** gestiona catálogos y crea cuentas. Asigna el rol en el servidor; cada representante queda ligado a una organización.
+- **Administrador:** acceso completo a la aplicación. Gestiona catálogos y cuentas, registra lotes, crea solicitudes para cualquier organización y surte solicitudes pendientes.
 - **Almacenista:** registra entradas, consulta existencias y confirma salidas de solicitudes.
 - **Representante:** captura solicitudes y consulta solamente la actividad de Casa Hogar Esperanza, organización asociada a la cuenta inicial.
 - Cierra la sesión antes de probar otra cuenta. El rol no se puede cambiar desde el navegador.
-- El folio de ejemplo `202600108` solicita 7 kg de arroz. Al surtirlo, el servidor consume 4 kg del lote que caduca primero y 3 kg del siguiente.
+- En el ejemplo SQLite de pruebas, el folio `202600108` solicita 7 kg de arroz; al surtirlo consume 4 kg del primer lote y 3 kg del siguiente. En SQL Server, los folios los genera `Seq_Folio` al ejecutar `Sp_RegistrarSolicitud`.
 - Al abrir un movimiento, la vista de trazabilidad muestra donante, lote, alimento y organización.
 
 ### Reglas de validación principales
@@ -86,10 +87,10 @@ La URL del backend se puede cambiar con `PUBLIC_API_URL` (por ejemplo, `http://1
 - Usuario: de **3 a 32 caracteres**; solo letras, números, punto, guion y guion bajo.
 - Nombres, correo, unidad y zona tienen límites de longitud; el correo debe tener formato válido.
 - Las fechas deben ser válidas; la recepción no puede ser futura y la caducidad no puede preceder a la recepción ni estar vencida al registrar un lote.
-- Los datos se validan en el formulario y nuevamente en Flask; la base también impone restricciones numéricas y de relaciones.
+- Los datos se validan en el formulario y nuevamente en Flask. Los procedimientos almacenados limitan las cantidades; se conservan las restricciones y relaciones que ya define el esquema original.
 - Los errores de validación, permisos, sesión, conexión e inventario se muestran en un diálogo accesible por encima de la pantalla y de los formularios abiertos; los mensajes indican qué corregir cuando es posible. El servidor limita cada petición a 64 KB.
 
-Las cuentas iniciales son para demostración. Las contraseñas se guardan con hash; no se almacenan en texto plano. Puedes definir `ALIMENTA_DEMO_ADMIN_PASSWORD`, `ALIMENTA_DEMO_WAREHOUSE_PASSWORD` y `ALIMENTA_DEMO_REPRESENTATIVE_PASSWORD` antes de que Flask cree la tabla web. Define también `ALIMENTA_SECRET_KEY` para las sesiones.
+Las cuentas iniciales son para demostración. Las contraseñas se guardan con hash; no se almacenan en texto plano. Puedes definir `ALIMENTA_DEMO_ADMIN_PASSWORD`, `ALIMENTA_DEMO_WAREHOUSE_PASSWORD` y `ALIMENTA_DEMO_REPRESENTATIVE_PASSWORD` antes de que Flask cree la tabla web. Define también `ALIMENTA_SECRET_KEY` para las sesiones. Para que las cuentas `WITHOUT LOGIN` de `2.sql` se usen también para autenticar a cada persona desde la aplicación, habría que implementar autenticación delegada independiente; actualmente los roles de usuario web se comprueban en Flask.
 
 ## Pruebas
 

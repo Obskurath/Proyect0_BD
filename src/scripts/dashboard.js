@@ -2,7 +2,7 @@ const API_BASE = import.meta.env.PUBLIC_API_URL || 'http://localhost:5017/api';
 const roleDetails = {
 	warehouse: { label: 'Almacenista', action: 'Registrar entrada', description: 'Puedes registrar donaciones, revisar el inventario y surtir solicitudes.' },
 	representative: { label: 'Representante', action: 'Nueva solicitud', description: 'Puedes crear solicitudes y consultar únicamente el historial de tu organización.' },
-	admin: { label: 'Administrador', action: 'Administrar catálogo', description: 'Puedes administrar catálogos y crear cuentas con permisos asignados.' },
+	admin: { label: 'Administrador', action: 'Registrar entrada', description: 'Tienes acceso completo: administra cuentas y catálogos, registra lotes, crea solicitudes y surte pedidos.' },
 };
 let currentUser = null;
 let csrfToken = '';
@@ -158,6 +158,7 @@ function setAuthenticatedUser(user) {
 	$('#primary-action-label').textContent = role.action;
 	$('#role-description').textContent = role.description;
 	$('[data-open-users]').hidden = user.role !== 'admin';
+	$$('[data-admin-only]').forEach((element) => { element.hidden = user.role !== 'admin'; });
 	$$('[data-role-groups]').forEach((element) => {
 		element.hidden = !element.dataset.roleGroups.split(',').includes(user.role);
 	});
@@ -251,7 +252,7 @@ function renderRequests(requests) {
 	}
 	tbody.innerHTML = requests.map((request) => {
 		const pending = request.status === 'Pendiente';
-		const action = currentUser?.role === 'warehouse' && pending
+		const action = ['warehouse', 'admin'].includes(currentUser?.role) && pending
 			? `<button class="row-action" type="button" data-fulfill="${request.id}">Surtir</button>`
 			: '';
 		return `<tr>
@@ -369,6 +370,13 @@ function addRequestLine() {
 	fillOptions($('[data-food-select]', line), catalogs.foods, (item) => `${item.name} (${item.unit})`);
 }
 
+function openRequestDialog() {
+	$('[data-request-lines]').replaceChildren();
+	foodLineCount = 0;
+	addRequestLine();
+	openDialog($('[data-request-dialog]'));
+}
+
 async function loadCatalogs() {
 	try {
 		catalogs = await api('/catalogs');
@@ -404,17 +412,14 @@ document.addEventListener('click', async (event) => {
 
 	if (target.closest('[data-primary-action]')) {
 		if (currentUser.role === 'warehouse') openDialog($('[data-lot-dialog]'));
-		if (currentUser.role === 'representative') {
-			$('[data-request-lines]').replaceChildren();
-			foodLineCount = 0;
-			addRequestLine();
-			openDialog($('[data-request-dialog]'));
-		}
-		if (currentUser.role === 'admin') {
-			$('[data-catalog-form]').reset();
-			updateCatalogFields();
-			openDialog($('[data-catalog-dialog]'));
-		}
+		if (currentUser.role === 'representative') openRequestDialog();
+		if (currentUser.role === 'admin') openDialog($('[data-lot-dialog]'));
+	}
+	if (target.closest('[data-admin-request]')) openRequestDialog();
+	if (target.closest('[data-admin-catalog]')) {
+		$('[data-catalog-form]').reset();
+		updateCatalogFields();
+		openDialog($('[data-catalog-dialog]'));
 	}
 	if (target.closest('[data-open-users]')) {
 		$('[data-user-form]').reset();
@@ -528,9 +533,13 @@ $('[data-request-form]').addEventListener('submit', async (event) => {
 	const submit = $('button[type="submit"]', form);
 	submit.disabled = true;
 	try {
+		const body = { items };
+		if (currentUser.role === 'admin') {
+			body.organization_id = Number($('[data-organization-options]').value);
+		}
 		await api('/requests', {
 			method: 'POST',
-			body: JSON.stringify({ items }),
+			body: JSON.stringify(body),
 		});
 		form.reset();
 		$('[data-request-dialog]').close();

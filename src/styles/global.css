@@ -313,7 +313,7 @@ tbody tr:last-child td { border-bottom: 0; }
 	.demo-notice { padding: 7px 9px; font-size: 9px; line-height: 1.45; }
 	.welcome-row { align-items: flex-start; flex-direction: column; gap: 13px; margin: 21px 0 16px; }
 	h1 { font-size: 25px; }
-	.welcome-actions { width: 100%; }
+	.welcome-actions { width: 100%; flex-wrap: wrap; }
 	.welcome-actions .button-primary { flex: 1; }
 	.stats-grid { grid-template-columns: 1fr 1fr; gap: 9px; }
 	.stat-card { padding: 12px 11px; }
