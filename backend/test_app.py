@@ -223,7 +223,13 @@ class TraceabilityApiTests(unittest.TestCase):
         response = self.client.post(
             "/api/requests",
             headers=headers,
-            json={"organization_id": 2, "items": [{"food_id": 1, "quantity": 1}]},
+            json={
+                "organization_id": 2,
+                "items": [
+                    {"food_id": 1, "quantity": 1},
+                    {"food_id": 2, "quantity": 2},
+                ],
+            },
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.get_json()["organization_id"], 1)
@@ -238,8 +244,17 @@ class TraceabilityApiTests(unittest.TestCase):
         catalogs = self.client.get("/api/catalogs").get_json()
         self.assertEqual(sorted(item["id"] for item in catalogs["organizations"]), [1, 2, 3])
         request_list = self.client.get("/api/requests?full=1").get_json()
-        self.assertTrue(
-            any(request["folio"] == response.get_json()["folio"] for request in request_list["requests"])
+        request = next(
+            request
+            for request in request_list["requests"]
+            if request["folio"] == response.get_json()["folio"]
+        )
+        self.assertEqual(
+            request["items"],
+            [
+                {"food": "Arroz", "quantity": 1, "unit": "kg"},
+                {"food": "Frijol", "quantity": 2, "unit": "kg"},
+            ],
         )
         dashboard = self.client.get("/api/dashboard").get_json()
         self.assertEqual(dashboard["stats"]["pending_requests"], 1)
@@ -299,6 +314,33 @@ class TraceabilityApiTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(request["IdOrganizacion"], 2)
         self.assertEqual(request["Estado"], "Confirmada")
+        movements = self.client.get("/api/movements?full=1").get_json()["movements"]
+        self.assertEqual(movements[0]["unit"], "kg")
+
+    def test_requests_show_pending_first_and_descending_folio(self):
+        headers = self.login("admin")
+        created = []
+        for quantity in (1, 2, 3):
+            response = self.client.post(
+                "/api/requests",
+                headers=headers,
+                json={"organization_id": 2, "items": [{"food_id": 1, "quantity": quantity}]},
+            )
+            self.assertEqual(response.status_code, 201, response.get_json())
+            created.append(response.get_json())
+
+        fulfilled = self.client.post(
+            f"/api/requests/{created[1]['id']}/fulfill",
+            headers=headers,
+            json={},
+        )
+        self.assertEqual(fulfilled.status_code, 200, fulfilled.get_json())
+
+        requests = self.client.get("/api/requests?full=1").get_json()["requests"]
+        self.assertEqual(
+            [request["folio"] for request in requests[:4]],
+            [created[2]["folio"], created[0]["folio"], created[1]["folio"], 1000],
+        )
 
     def test_administrator_request_requires_an_existing_organization(self):
         headers = self.login("admin")
@@ -620,6 +662,11 @@ class TraceabilityApiTests(unittest.TestCase):
                    VALUES (5, 1, 3, ?, ?, 9)""",
                 (today.isoformat(), (today + timedelta(days=30)).isoformat()),
             )
+            connection.execute(
+                """INSERT INTO Lotes(IdLote, IdDonante, IdAlimento, Recepcion, Caducidad, Existencia)
+                   VALUES (6, 1, 3, ?, ?, 4)""",
+                ((today - timedelta(days=30)).isoformat(), (today - timedelta(days=1)).isoformat()),
+            )
             connection.commit()
 
         request_ids = []
@@ -661,10 +708,12 @@ class TraceabilityApiTests(unittest.TestCase):
         movements_preview = self.client.get("/api/movements").get_json()["movements"]
         movements_full = self.client.get("/api/movements?full=1").get_json()["movements"]
 
-        self.assertEqual(len(lots_preview), 6)
-        self.assertEqual(len(requests_preview), 6)
+        self.assertEqual(len(lots_preview), 5)
+        self.assertTrue(all(lot["expiration_status"] == "available" for lot in lots_preview))
+        self.assertEqual(len(requests_preview), 5)
         self.assertEqual(len(movements_preview), 8)
         self.assertGreater(len(lots_full), len(lots_preview))
+        self.assertTrue(any(lot["expiration_status"] == "expired" for lot in lots_full))
         self.assertGreater(len(requests_full), len(requests_preview))
         self.assertGreater(len(movements_full), len(movements_preview))
 

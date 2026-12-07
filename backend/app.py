@@ -732,10 +732,11 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         is_representative = g.user["Rol"] == "representative"
         sqlserver = uses_sql_server()
         include_all = request.args.get("full") == "1"
-        top_six = "TOP (6) " if sqlserver and not include_all else ""
+        top_five = "TOP (5) " if sqlserver and not include_all else ""
         top_eight = "TOP (8) " if sqlserver and not include_all else ""
-        limit_six = "" if sqlserver or include_all else " LIMIT 6"
+        limit_five = "" if sqlserver or include_all else " LIMIT 5"
         limit_eight = "" if sqlserver or include_all else " LIMIT 8"
+        available_lots_filter = "" if include_all else " AND l.Caducidad >= ?"
         if is_representative:
             rep_filter = " AND s.IdOrganizacion = ?"
             parameters = (g.user["IdOrganizacion"],)
@@ -757,28 +758,55 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         request_date_projection = "CONVERT(char(10), s.Fecha, 23)" if sqlserver else "s.Fecha"
         movement_date_projection = "CONVERT(char(19), sl.Fecha, 126)" if sqlserver else "sl.Fecha"
         lots = [] if is_representative else connection.execute(
-            f"""SELECT {top_six}l.IdLote AS id, {received_projection} AS received,
+            f"""SELECT {top_five}l.IdLote AS id, {received_projection} AS received,
                       {expiration_projection} AS expiration,
                       l.Existencia AS quantity, a.Nombre AS food, a.Unidad AS unit, d.Nombre AS donor,
                       CASE WHEN l.Caducidad < ? THEN 'expired'
                            ELSE 'available' END AS expiration_status
                FROM Lotes l JOIN Alimentos a ON a.IdAlimento = l.IdAlimento
                JOIN Donantes d ON d.IdDonante = l.IdDonante
-               WHERE l.Existencia > 0
-               ORDER BY l.Caducidad ASC, l.IdLote ASC{limit_six}""",
-            (today,),
+               WHERE l.Existencia > 0{available_lots_filter}
+               ORDER BY l.Caducidad ASC, l.IdLote ASC{limit_five}""",
+            (today, today) if not include_all else (today,),
         ).fetchall()
         requests = connection.execute(
-            f"""SELECT {top_six}s.IdSolicitud AS id, s.Folio AS folio,
+            f"""SELECT {top_five}s.IdSolicitud AS id, s.Folio AS folio,
                       {request_date_projection} AS date, s.Estado AS status,
                       o.Nombre AS organization, COUNT(ds.IdDetalle) AS item_count
                FROM Solicitudes s JOIN Organizaciones o ON o.IdOrganizacion = s.IdOrganizacion
                LEFT JOIN DetalleSolicitudes ds ON ds.IdSolicitud = s.IdSolicitud
                WHERE 1 = 1""" + rep_filter + """
                GROUP BY s.IdSolicitud, s.Folio, s.Fecha, s.Estado, o.Nombre
-               ORDER BY s.Fecha DESC, s.IdSolicitud DESC""" + limit_six,
+               ORDER BY CASE WHEN s.Estado = 'Pendiente' THEN 0 ELSE 1 END,
+                        s.Folio DESC, s.IdSolicitud DESC""" + limit_five,
             parameters,
         ).fetchall()
+        request_ids = [row["id"] for row in requests]
+        request_items: dict[int, list[dict[str, Any]]] = {
+            request_id: [] for request_id in request_ids
+        }
+        for offset in range(0, len(request_ids), 900):
+            batch = request_ids[offset:offset + 900]
+            placeholders = ", ".join("?" for _ in batch)
+            details = connection.execute(
+                f"""SELECT ds.IdSolicitud AS request_id, a.Nombre AS food,
+                           ds.Cantidad AS quantity, a.Unidad AS unit
+                    FROM DetalleSolicitudes ds
+                    JOIN Alimentos a ON a.IdAlimento = ds.IdAlimento
+                    WHERE ds.IdSolicitud IN ({placeholders})
+                    ORDER BY ds.IdSolicitud, ds.IdDetalle""",
+                tuple(batch),
+            ).fetchall()
+            for detail in details:
+                request_items[detail["request_id"]].append({
+                    "food": detail["food"],
+                    "quantity": detail["quantity"],
+                    "unit": detail["unit"],
+                })
+        requests = [
+            {**dict(row), "items": request_items[row["id"]]}
+            for row in requests
+        ]
         stock = [] if is_representative else connection.execute(
             """SELECT a.Nombre AS name, a.Unidad AS unit, COALESCE(SUM(
                       CASE WHEN l.Caducidad >= ? THEN l.Existencia ELSE 0 END), 0) AS quantity
@@ -789,7 +817,8 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
         movements = connection.execute(
             f"""SELECT {top_eight}sl.IdSalida AS id, sl.Cantidad AS quantity,
                       {movement_date_projection} AS date,
-                      l.IdLote AS lot_id, a.Nombre AS food, o.Nombre AS organization
+                      l.IdLote AS lot_id, a.Nombre AS food, a.Unidad AS unit,
+                      o.Nombre AS organization
                FROM SalidasLote sl JOIN Lotes l ON l.IdLote = sl.IdLote
                JOIN Alimentos a ON a.IdAlimento = l.IdAlimento
                JOIN DetalleSolicitudes ds ON ds.IdDetalle = sl.IdDetalle

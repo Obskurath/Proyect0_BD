@@ -165,7 +165,7 @@ import '../styles/global.css';
 						</div>
 						<div class="table-wrap">
 							<table>
-								<thead><tr><th>FOLIO</th><th>ORGANIZACIÓN</th><th>FECHA</th><th>ARTÍCULOS</th><th>ESTADO</th><th></th></tr></thead>
+								<thead><tr><th>FOLIO</th><th>ORGANIZACIÓN</th><th>FECHA</th><th>ALIMENTOS Y CANTIDADES</th><th>ESTADO</th><th></th></tr></thead>
 								<tbody id="requests-body"><tr><td colspan="6"><div class="table-loading"><span class="spinner"></span> Cargando solicitudes…</div></td></tr></tbody>
 							</table>
 						</div>
@@ -268,7 +268,14 @@ import '../styles/global.css';
 
 	<dialog class="app-dialog full-list-dialog" data-lots-list-dialog aria-labelledby="lots-list-title">
 		<div class="dialog-form">
-			<div class="dialog-header"><div><span class="dialog-kicker">CONTROL DE EXISTENCIAS</span><h2 id="lots-list-title">Inventario completo</h2><p>Lotes disponibles ordenados por su próxima fecha de caducidad.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="dialog-header"><div><span class="dialog-kicker">CONTROL DE EXISTENCIAS</span><h2 id="lots-list-title">Inventario completo</h2><p>Consulta todos los lotes y filtra por su vigencia.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
+			<div class="lot-filter-bar">
+				<div class="lot-filters" role="group" aria-label="Filtrar inventario por vigencia">
+					<button class="lot-filter is-active" type="button" data-lot-filter="all" aria-pressed="true">Todos <span data-lot-filter-count>0</span></button>
+					<button class="lot-filter" type="button" data-lot-filter="expired" aria-pressed="false">Vencidos <span data-lot-filter-count>0</span></button>
+					<button class="lot-filter" type="button" data-lot-filter="available" aria-pressed="false">Vigentes <span data-lot-filter-count>0</span></button>
+				</div>
+			</div>
 			<div class="table-wrap">
 				<table>
 					<thead><tr><th>ALIMENTO / LOTE</th><th>DONANTE</th><th>EXISTENCIA</th><th>CADUCIDAD</th><th>ESTADO</th></tr></thead>
@@ -283,7 +290,7 @@ import '../styles/global.css';
 			<div class="dialog-header"><div><span class="dialog-kicker">ATENCIÓN A ORGANIZACIONES</span><h2 id="requests-list-title">Todas las solicitudes</h2><p>Consulta el historial completo de pedidos y su estado.</p></div><button class="dialog-close" type="button" data-close-dialog aria-label="Cerrar">×</button></div>
 			<div class="table-wrap">
 				<table>
-					<thead><tr><th>FOLIO</th><th>ORGANIZACIÓN</th><th>FECHA</th><th>ARTÍCULOS</th><th>ESTADO</th><th></th></tr></thead>
+					<thead><tr><th>FOLIO</th><th>ORGANIZACIÓN</th><th>FECHA</th><th>ALIMENTOS Y CANTIDADES</th><th>ESTADO</th><th></th></tr></thead>
 					<tbody data-full-requests-body><tr><td colspan="6"><div class="table-loading"><span class="spinner"></span> Cargando solicitudes…</div></td></tr></tbody>
 				</table>
 			</div>

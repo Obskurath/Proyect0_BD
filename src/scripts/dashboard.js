@@ -9,6 +9,8 @@ let csrfToken = '';
 let appMode = 'real';
 let catalogs = { foods: [], donors: [], organizations: [] };
 let foodLineCount = 0;
+let fullLots = [];
+let fullLotFilter = 'all';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -37,6 +39,14 @@ function formatDateTime(value) {
 	return Number.isNaN(parsed.getTime())
 		? formatDate(value)
 		: `${dateFormatter.format(parsed)} · ${parsed.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+function formatUnit(unit, quantity = 1) {
+	const normalized = String(unit ?? '').trim().toLocaleLowerCase('es-MX');
+	const singular = Number(quantity) === 1;
+	if (['pieza', 'piezas', 'pieza(s)'].includes(normalized)) return singular ? 'pieza' : 'piezas';
+	if (['caja', 'cajas', 'caja(s)'].includes(normalized)) return singular ? 'caja' : 'cajas';
+	return String(unit ?? '');
 }
 
 function showToast(message) {
@@ -185,7 +195,7 @@ function fillOptions(select, items, labelFor, placeholder = 'Selecciona una opci
 }
 
 function updateCatalogOptions() {
-	fillOptions($('[data-food-options]'), catalogs.foods, (item) => `${item.name} (${item.unit})`);
+	fillOptions($('[data-food-options]'), catalogs.foods, (item) => `${item.name} (${formatUnit(item.unit)})`);
 	fillOptions($('[data-donor-options]'), catalogs.donors, (item) => item.name);
 	const organizationSelect = $('[data-organization-options]');
 	fillOptions(organizationSelect, catalogs.organizations, (item) => `${item.name} · ${item.zone}`);
@@ -213,7 +223,7 @@ function updateCatalogOptions() {
 	}
 	$$('[data-food-select]').forEach((select) => {
 		const previous = select.value;
-		fillOptions(select, catalogs.foods, (item) => `${item.name} (${item.unit})`);
+		fillOptions(select, catalogs.foods, (item) => `${item.name} (${formatUnit(item.unit)})`);
 		if (catalogs.foods.some((item) => String(item.id) === previous)) select.value = previous;
 	});
 }
@@ -239,26 +249,53 @@ function updateRoleOrganizationField() {
 }
 
 function stockStatus(lot) {
-	if (lot.expiration_status === 'expired') return ['Vencido', 'status-expired'];
+	if (lot.expiration_status === 'expired') return ['Vencido · No surtible', 'status-expired'];
 	return ['Vigente', 'status-ready'];
 }
 
-function renderLots(lots, tbody = $('#lots-body')) {
+function renderLots(lots, tbody = $('#lots-body'), emptyMessage = 'No hay lotes vigentes disponibles.') {
 	if (!lots.length) {
-		tbody.innerHTML = '<tr><td colspan="5"><div class="empty-inline">No hay lotes registrados todavía.</div></td></tr>';
+		tbody.innerHTML = `<tr><td colspan="5"><div class="empty-inline">${emptyMessage}</div></td></tr>`;
 		return;
 	}
 	const lotIcon = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path><path d="M4 7v10l8 4 8-4V7m-8 4v10" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg>';
 	tbody.innerHTML = lots.map((lot) => {
 		const [status, statusClass] = stockStatus(lot);
-		return `<tr>
+		const expiredClass = lot.expiration_status === 'expired' ? ' class="lot-expired"' : '';
+		return `<tr${expiredClass}>
 			<td data-label="Alimento / lote"><div class="food-cell"><span class="food-thumb" aria-hidden="true">${lotIcon}</span><span class="food-copy"><strong>${escapeHtml(lot.food)}</strong><small>Lote #${escapeHtml(lot.id)} · Recibido ${formatDate(lot.received)}</small></span></div></td>
 			<td class="donor-cell" data-label="Donante">${escapeHtml(lot.donor)}</td>
-			<td class="quantity-cell" data-label="Existencia">${numberFormatter.format(lot.quantity)}<small>${escapeHtml(lot.unit)}</small></td>
+			<td class="quantity-cell" data-label="Existencia">${numberFormatter.format(lot.quantity)}<small>${escapeHtml(formatUnit(lot.unit, lot.quantity))}</small></td>
 			<td class="date-cell" data-label="Caducidad">${formatDate(lot.expiration)}</td>
 			<td data-label="Estado"><span class="status-badge ${statusClass}">${status}</span></td>
 		</tr>`;
 	}).join('');
+}
+
+function updateLotFilterControls() {
+	const counts = {
+		all: fullLots.length,
+		expired: fullLots.filter((lot) => lot.expiration_status === 'expired').length,
+		available: fullLots.filter((lot) => lot.expiration_status !== 'expired').length,
+	};
+	$$('[data-lot-filter]').forEach((button) => {
+		const selected = button.dataset.lotFilter === fullLotFilter;
+		button.classList.toggle('is-active', selected);
+		button.setAttribute('aria-pressed', String(selected));
+		$('[data-lot-filter-count]', button).textContent = numberFormatter.format(counts[button.dataset.lotFilter]);
+	});
+}
+
+function renderFilteredLots() {
+	const visibleLots = fullLotFilter === 'all'
+		? fullLots
+		: fullLots.filter((lot) => lot.expiration_status === fullLotFilter);
+	const emptyMessages = {
+		all: 'No hay lotes registrados.',
+		expired: 'No hay lotes vencidos para mostrar.',
+		available: 'No hay lotes vigentes disponibles.',
+	};
+	renderLots(visibleLots, $('[data-full-lots-body]'), emptyMessages[fullLotFilter]);
 }
 
 function renderRequests(requests, tbody = $('#requests-body')) {
@@ -268,6 +305,11 @@ function renderRequests(requests, tbody = $('#requests-body')) {
 	}
 	tbody.innerHTML = requests.map((request) => {
 		const pending = request.status === 'Pendiente';
+		const requestedItems = Array.isArray(request.items) && request.items.length
+			? `<ul class="request-item-list">${request.items.map((item) =>
+				`<li><span>${escapeHtml(item.food)}</span><strong>${numberFormatter.format(item.quantity)} ${escapeHtml(formatUnit(item.unit, item.quantity))}</strong></li>`,
+			).join('')}</ul>`
+			: '<span class="request-items-empty">Sin alimentos registrados</span>';
 		const action = ['warehouse', 'admin'].includes(currentUser?.role) && pending
 			? `<button class="row-action" type="button" data-fulfill="${request.id}">Surtir</button>`
 			: '';
@@ -275,7 +317,7 @@ function renderRequests(requests, tbody = $('#requests-body')) {
 			<td class="request-folio" data-label="Folio">#${escapeHtml(request.folio)}</td>
 			<td data-label="Organización"><span class="org-cell"><span class="org-avatar">${escapeHtml(request.organization.slice(0, 1).toUpperCase())}</span>${escapeHtml(request.organization)}</span></td>
 			<td class="date-cell" data-label="Fecha">${formatDate(request.date)}</td>
-			<td class="item-count" data-label="Alimentos">${numberFormatter.format(request.item_count)} ${request.item_count === 1 ? 'artículo' : 'artículos'}</td>
+			<td class="request-items-cell" data-label="Alimentos y cantidades">${requestedItems}</td>
 			<td data-label="Estado"><span class="status-badge ${pending ? 'status-pending' : 'status-confirmed'}">${escapeHtml(request.status)}</span></td>
 			<td data-label="Acción">${action}</td>
 		</tr>`;
@@ -292,7 +334,7 @@ function renderStock(items) {
 	const maximum = Math.max(...items.map((item) => item.quantity), 1);
 	container.innerHTML = items.slice(0, 5).map((item, index) =>
 		`<div class="food-stock-row">
-			<div class="food-stock-head"><span>${escapeHtml(item.name)}</span><span>${numberFormatter.format(item.quantity)} ${escapeHtml(item.unit)}</span></div>
+			<div class="food-stock-head"><span>${escapeHtml(item.name)}</span><span>${numberFormatter.format(item.quantity)} ${escapeHtml(formatUnit(item.unit, item.quantity))}</span></div>
 			<div class="stock-track"><div class="stock-fill fill-${index % 4}" style="width:${Math.max(3, (item.quantity / maximum) * 100)}%"></div></div>
 		</div>`,
 	).join('');
@@ -308,7 +350,7 @@ function renderActivity(movements, container = $('#activity-list'), limit = 4) {
 		`<div class="activity-item">
 			<span class="activity-icon">↗</span>
 			<div class="activity-copy"><strong>${escapeHtml(movement.food)} → ${escapeHtml(movement.organization)}</strong><span>${formatDateTime(movement.date)} · Lote #${escapeHtml(movement.lot_id)}</span></div>
-			<span class="activity-qty">−${numberFormatter.format(movement.quantity)}</span>
+			<span class="activity-qty">−${numberFormatter.format(movement.quantity)} ${escapeHtml(formatUnit(movement.unit, movement.quantity))}</span>
 			<button class="trace-action" type="button" data-trace="${movement.id}">Ver</button>
 		</div>`,
 	).join('');
@@ -337,7 +379,9 @@ async function loadDashboard() {
 async function loadFullLots() {
 	try {
 		const { lots } = await api('/lots?full=1');
-		renderLots(lots, $('[data-full-lots-body]'));
+		fullLots = lots;
+		updateLotFilterControls();
+		renderFilteredLots();
 	} catch (error) {
 		showError(error);
 	}
@@ -346,6 +390,9 @@ async function loadFullLots() {
 async function openFullLots() {
 	const tbody = $('[data-full-lots-body]');
 	tbody.innerHTML = '<tr><td colspan="5"><div class="table-loading"><span class="spinner"></span> Cargando inventario…</div></td></tr>';
+	fullLots = [];
+	fullLotFilter = 'all';
+	updateLotFilterControls();
 	openDialog($('[data-lots-list-dialog]'));
 	await loadFullLots();
 }
@@ -439,7 +486,7 @@ function addRequestLine() {
 		<label class="form-field">Cantidad<input name="quantity-${id}" type="number" min="1" max="9999" step="1" placeholder="1–9,999" required /></label>
 		<button class="remove-line" type="button" aria-label="Quitar alimento" data-remove-line>−</button>`;
 	$('[data-request-lines]').append(line);
-	fillOptions($('[data-food-select]', line), catalogs.foods, (item) => `${item.name} (${item.unit})`);
+	fillOptions($('[data-food-select]', line), catalogs.foods, (item) => `${item.name} (${formatUnit(item.unit)})`);
 }
 
 async function openRequestDialog() {
@@ -477,7 +524,7 @@ async function loadCatalogs() {
 function renderTrace(trace) {
 	$('[data-trace-content]').innerHTML = `<div class="trace-flow">
 		<div class="trace-step"><span class="trace-step-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 21s-7.5-4.4-7.5-11a4.2 4.2 0 0 1 7.5-2.6A4.2 4.2 0 0 1 19.5 10c0 6.6-7.5 11-7.5 11Z" stroke="currentColor" stroke-width="1.8"></path></svg></span><div class="trace-step-copy"><span>Donante</span><strong>${escapeHtml(trace.donor.name)}</strong><small>${escapeHtml(trace.donor.email)} · Lote #${escapeHtml(trace.lot.id)}</small></div></div>
-		<div class="trace-step"><span class="trace-step-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Zm0 5 8 4 8-4m-16 5 8 4 8-4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg></span><div class="trace-step-copy"><span>Lote y alimento</span><strong>${escapeHtml(trace.food.name)} · ${numberFormatter.format(trace.output.quantity)} ${escapeHtml(trace.food.unit)}</strong><small>Recibido ${formatDate(trace.lot.received)} · Caduca ${formatDate(trace.lot.expiration)}</small></div></div>
+		<div class="trace-step"><span class="trace-step-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m4 7 8-4 8 4-8 4-8-4Zm0 5 8 4 8-4m-16 5 8 4 8-4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"></path></svg></span><div class="trace-step-copy"><span>Lote y alimento</span><strong>${escapeHtml(trace.food.name)} · ${numberFormatter.format(trace.output.quantity)} ${escapeHtml(formatUnit(trace.food.unit, trace.output.quantity))}</strong><small>Recibido ${formatDate(trace.lot.received)} · Caduca ${formatDate(trace.lot.expiration)}</small></div></div>
 		<div class="trace-step"><span class="trace-step-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 20V8l7-4 7 4v12M3 20h18M9 20v-6h6v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><div class="trace-step-copy"><span>Organización beneficiaria</span><strong>${escapeHtml(trace.organization.name)}</strong><small>${escapeHtml(trace.organization.zone)} · Solicitud #${escapeHtml(trace.request.folio)}</small></div></div>
 		<div class="trace-step"><span class="trace-step-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><div class="trace-step-copy"><span>Salida registrada</span><strong>${formatDateTime(trace.output.date)}</strong><small>Movimiento #${escapeHtml(trace.output.id)} · Folio #${escapeHtml(trace.request.folio)}</small></div></div>
 	</div>`;
@@ -522,6 +569,12 @@ document.addEventListener('click', async (event) => {
 	if (target.closest('[data-open-lots]')) await openFullLots();
 	if (target.closest('[data-open-requests]')) await openFullRequests();
 	if (target.closest('[data-open-movements]')) await openFullMovements();
+	const lotFilterButton = target.closest('[data-lot-filter]');
+	if (lotFilterButton) {
+		fullLotFilter = lotFilterButton.dataset.lotFilter;
+		updateLotFilterControls();
+		renderFilteredLots();
+	}
 	if (target.closest('[data-admin-request]')) await openRequestDialog();
 	if (target.closest('[data-admin-catalog]')) {
 		$('[data-catalog-form]').reset();
